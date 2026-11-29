@@ -219,7 +219,7 @@ class TestRuns:
         c.place(Step.POWER)
         assert c.activity is not None
         assert c.activity.cancel_enabled
-        assert c.activity.cancel_label == "Cancel (Esc)"
+        assert c.activity.cancel_label == "Cancel"
 
         c.cancel()
 

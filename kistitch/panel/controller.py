@@ -121,7 +121,7 @@ BUSY_HINT = (
     "KiCad is busy: close any dialog or tool in the PCB editor. The panel "
     "shows the board as last read."
 )
-CANCEL = "Cancel (Esc)"
+CANCEL = "Cancel"
 CANCELLING = "Cancelling…"
 TOO_LATE = "Committing — too late to cancel."
 SHORT_LIST = 3

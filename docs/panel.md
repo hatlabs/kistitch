@@ -32,7 +32,7 @@ Each Heatmap, like each Place, removes every shape on User.Eco2, hand-drawn ones
 - **Clear markers and heatmaps** runs `clear`. Hand-drawn shapes on User.Eco2 go too.
 - **Remove vias…** counts the stitching vias on the nets chosen under **Stitching vias on**, asks with the count per net, then removes them as `clear --vias` does (see [Clearing](clearing.md) for which vias that removes).
 
-The activity area at the bottom shows what is running, with **Cancel (Esc)**, and then how it ended. **Details** shows the action's log, which names where DRC dropped a via and where a via was forced, with **Copy**.
+The activity area at the bottom shows what is running, with **Cancel** (or Esc), and then how it ended. **Details** shows the action's log, which names where DRC dropped a via and where a via was forced, with **Copy**.
 
 ## Step options
 
