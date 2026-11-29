@@ -453,7 +453,8 @@ class TestStatus:
         assert not m.window.cleanup.clear.isEnabled()
         assert card.via.edit.isReadOnly()
         assert m.window.activity.running.isVisible()
-        assert m.window.activity.cancel.text() == "Cancel (Esc)"
+        assert m.window.activity.cancel.text() == "Cancel"
+        assert "Esc" in m.window.activity.cancel.toolTip()
         assert m.window._timer.interval() == RUN_TICK_MS
 
     def test_an_invalid_via_size_marks_the_field_and_disables_its_step(

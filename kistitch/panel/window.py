@@ -143,6 +143,7 @@ VIEWS = {
 }
 CLEAR_TEXT = f"Markers on User.Eco2, kistitch heatmaps on {OVERLAY_LAYERS}"
 CLEAR_TIP = "Hand-drawn shapes on User.Eco2 go too."
+CANCEL_TIP = "Esc also cancels."
 REMOVE_TEXT = (
     "Unlocked vias on their own net's pour that no track or pad ties down, "
     "hand-placed ones included"
@@ -557,6 +558,7 @@ class ActivityArea(QWidget):
         self.bar.setTextVisible(False)
         self.hint = caption()
         self.cancel = QPushButton(CANCEL)
+        self.cancel.setToolTip(CANCEL_TIP)
         self.cancel.clicked.connect(controller.cancel)
         run.addLayout(top)
         run.addWidget(self.stage)
