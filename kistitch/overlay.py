@@ -5,6 +5,11 @@ pixels × (25.4 mm / PPI) × scale, with the PPI read from the PNG. The
 overlay PNGs are written at `OVERLAY_PPI` and scaled so that one image pixel
 is one raster pixel. Each carries a PNG text chunk that marks it as
 kistitch's; KiCad keeps it in the image data it reports back.
+
+Overlays are placed locked, so a click on the board beside the copper does
+not select them while KiCad's selection filter leaves out locked items. The
+IPC API deletes locked items, so replacing and clearing overlays removes
+them whatever their lock state.
 """
 
 from __future__ import annotations
@@ -218,6 +223,7 @@ def _reference_image(image: OverlayImage) -> kipy.board_types.ReferenceImage:
     ref.position = Vector2.from_xy(round(x * NM_PER_MM), round(y * NM_PER_MM))
     ref.image_scale = image.placement.scale
     ref.image_data = image.path.read_bytes()
+    ref.locked = True
     return ref
 
 

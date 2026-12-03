@@ -611,8 +611,16 @@ PLACEMENT = overlay.image_placement((1, 2), (10, 10), 0.1)
 class Existing:
     """A reference image as kipy reports it."""
 
-    def __init__(self, layer, centre=PLACEMENT.centre, scale=PLACEMENT.scale, data=b""):
+    def __init__(
+        self,
+        layer,
+        centre=PLACEMENT.centre,
+        scale=PLACEMENT.scale,
+        data=b"",
+        locked=False,
+    ):
         self.layer = layer
+        self.locked = locked
         self.image_data = data
         self.position = Vector2.from_xy(
             round(centre[0] * NM_PER_MM), round(centre[1] * NM_PER_MM)
@@ -727,6 +735,22 @@ def test_place_overlays_replaces_images_in_one_commit(tmp_path, monkeypatch):
     assert (ref.position.x, ref.position.y) == (1_500_000, 2_500_000)
     assert ref.image_scale == pytest.approx(1.0)
     assert ref.image_data == b"png"
+    assert ref.locked
+
+
+def test_placing_overlays_replaces_locked_overlays(tmp_path, monkeypatch):
+    monkeypatch.setattr(overlay, "create_checked", lambda board, items: None)
+    board = ImageBoard(existing=[Existing(BL.BL_User_1, locked=True)])
+
+    assert overlay.place_overlays(
+        board,  # type: ignore[arg-type]
+        [image(tmp_path)],
+        PLACEMENT,
+        ("User.1", "User.2"),
+        "label",
+    )
+
+    assert board.removed == [board.existing[0]]
 
 
 def test_place_overlays_commits_under_the_given_label(tmp_path, monkeypatch):
@@ -1066,7 +1090,7 @@ def rectangle_outline(x0, y0, x1, y1):
 def test_clear_removes_our_overlays_and_keeps_other_images(tmp_path, monkeypatch):
     bounds = (0.0, 0.0, 30.0, 20.0)
     placement = overlay.board_placement(bounds)
-    ours = Existing(BL.BL_User_2, placement.centre, placement.scale)
+    ours = Existing(BL.BL_User_2, placement.centre, placement.scale, locked=True)
     # Placed by breakneck before the outline changed.
     moved_breakneck = Existing(
         BL.BL_User_3, (40, 40), 2.0, png(tmp_path / "b.png", dict([BREAKNECK_TAG]))
