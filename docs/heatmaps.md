@@ -69,6 +69,8 @@ The images go on User.1–User.4, one per copper layer in stack order, or on the
 
 A run enables any of those layers that are disabled and logs which ones. It makes the layers that get an image visible, keeping the other visible layers. Neither change is in KiCad's undo history. A dry run changes no layers and writes the images without placing any.
 
+The images are placed locked, so clicking the board around the copper doesn't select them unless Locked items is ticked in KiCad's selection filter. `clear` and a new `--overlay` run remove them all the same.
+
 The board stores the images itself. The PNGs are written to a temporary directory and removed once placed. When they aren't placed, as in a dry run, they stay there and the log lists their paths and placements, for placing by hand.
 
 Toggle a layer's visibility to show or hide its heatmap. `kistitch clear` removes them (see [Clearing](clearing.md)). Both `clear` and a new `--overlay` run replace only kistitch's own overlays, also after the board outline has changed. They recognise them by a `kistitch` text chunk in the PNG, or the `breakneck` chunk of overlays placed under kistitch's former name. An image without either chunk is taken as an overlay of an earlier build when its centre and scale match the overlay placement for the current board outline, so a reference image of your own at exactly that placement is removed too. Other reference images on those layers stay.
