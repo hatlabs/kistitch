@@ -5,7 +5,8 @@ another, and brings its own window forward at start (`instance`).
 `PanelWindow` stacks, top to bottom: the banner when KiCad or a board is
 missing, Setup (ground nets and automatic refills), the step cards and
 Clean up in a scroll area that takes extra height, and the activity area
-pinned at the bottom. It mirrors its `Controller` on every change and
+pinned at the bottom. Under a light palette its background is KiCad's
+panel grey (`KICAD_PANEL`), since Qt reads macOS's light window as white. It mirrors its `Controller` on every change and
 keeps no state of its own beyond which parts are open: each click and
 edit goes to the controller, and each refresh sets the widgets from it.
 A timer refreshes every 30 s for the relative times in the status lines,
@@ -31,9 +32,11 @@ from PySide6.QtGui import (
     QAction,
     QActionGroup,
     QCloseEvent,
+    QColor,
     QFont,
     QGuiApplication,
     QKeyEvent,
+    QPalette,
     QResizeEvent,
     QShowEvent,
 )
@@ -83,6 +86,7 @@ from kistitch.panel.widgets import (
     INDENT,
     ITEM_GAP,
     LINE_GAP,
+    PALETTE_CHANGES,
     AccentBar,
     Caption,
     Disclosure,
@@ -96,6 +100,7 @@ from kistitch.panel.widgets import (
     button_row,
     caption,
     error_colour,
+    is_dark,
     rule,
     set_text,
     wrapped,
@@ -120,6 +125,8 @@ ROW_GAP = 4
 """px between the rows of a card's options, and around them."""
 COLUMN_GAP = 8
 """px between a field's label and the field."""
+KICAD_PANEL = QColor("#ECECEC")
+"""The background of KiCad's own panels in its light theme."""
 
 VIA_HINT = "diameter/drill, e.g. 0.6/0.3"
 DISTANCE_TEXT = {
@@ -732,6 +739,7 @@ class PanelWindow(QWidget):
         self._lay_out()
         self._timer = QTimer(self)
         self._timer.timeout.connect(self.refresh)
+        self._backdrop()
         self.refresh()
 
     def _lay_out(self) -> None:
@@ -897,6 +905,20 @@ class PanelWindow(QWidget):
         super().changeEvent(event)
         if event.type() is QEvent.Type.ActivationChange and self.isActiveWindow():
             self.controller.activate()
+        elif event.type() in PALETTE_CHANGES:
+            self._backdrop()
+
+    def _backdrop(self) -> None:
+        """Set the window's background from the application's palette:
+        KiCad's panel grey under a light one, its own under a dark one.
+        Setting it only when it differs ends the palette change it sends."""
+        system = QApplication.palette()
+        role = QPalette.ColorRole.Window
+        colour = system.color(role) if is_dark(system) else KICAD_PANEL
+        if self.palette().color(role) != colour:
+            palette = QPalette()
+            palette.setColor(role, colour)
+            self.setPalette(palette)
 
     def _closable(self) -> None:
         self.close()

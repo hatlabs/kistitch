@@ -57,6 +57,7 @@ from kistitch.panel.widgets import ERROR_DARK, NetDropDown
 from kistitch.panel.window import (
     CLOSE_QUESTION,
     IDLE_TICK_MS,
+    KICAD_PANEL,
     MIN_WIDTH,
     RUN_TICK_MS,
     WIDTH,
@@ -394,6 +395,30 @@ class TestPalette:
             assert ERROR_DARK.lower() in card.via.edit.styleSheet().lower()
             assert card.distance_error.isVisible()
             assert text_colour(card.distance_error) == QColor(ERROR_DARK)
+        finally:
+            app.setPalette(saved)
+            settle()
+
+    def test_a_light_palette_takes_kicads_panel_colour(
+        self, make: Make, app: QApplication
+    ) -> None:
+        w = make().window
+        light = QPalette(QColor("#ffffff"))
+        dark = QPalette(QColor("#202020"))
+        window_role = QPalette.ColorRole.Window
+        saved = app.palette()
+        try:
+            for system, expected in (
+                (light, KICAD_PANEL),
+                (dark, dark.color(window_role)),
+                (light, KICAD_PANEL),
+            ):
+                app.setPalette(system)
+                settle()
+                assert w.palette().color(window_role) == expected
+                assert w.palette().color(QPalette.ColorRole.Base) == system.color(
+                    QPalette.ColorRole.Base
+                )
         finally:
             app.setPalette(saved)
             settle()
