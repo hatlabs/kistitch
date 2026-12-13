@@ -364,6 +364,28 @@ def test_loguru_level_shows_debug(monkeypatch, capsys):
     assert "per-via detail" in capsys.readouterr().err
 
 
+LOCAL_VALUE = "local-value-in-a-frame"
+
+
+def fail_with_a_local() -> None:
+    value = LOCAL_VALUE.upper()
+    raise ValueError(len(value))
+
+
+@pytest.mark.usefixtures("restore_default_sink")
+def test_a_logged_traceback_shows_no_local_values(capsys):
+    cli.configure_logging()
+
+    try:
+        fail_with_a_local()
+    except ValueError as e:
+        logger.opt(exception=e).error("it failed")
+
+    err = capsys.readouterr().err
+    assert "fail_with_a_local" in err
+    assert LOCAL_VALUE.upper() not in err
+
+
 @pytest.mark.usefixtures("restore_default_sink")
 def test_main_logs_info_by_default(monkeypatch, capsys):
     monkeypatch.delenv("LOGURU_LEVEL", raising=False)

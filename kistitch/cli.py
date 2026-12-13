@@ -382,12 +382,18 @@ LOG_LEVEL_VARIABLE = "LOGURU_LEVEL"
 
 
 def configure_logging() -> None:
-    """Log to stderr at INFO, or at the level in LOGURU_LEVEL.
+    """Log to stderr at INFO, or at the level in LOGURU_LEVEL, with
+    tracebacks that show no local variable values, which can hold KiCad's
+    API token.
 
     Loguru's own default sink logs at DEBUG.
     """
     logger.remove()
-    logger.add(sys.stderr, level=os.environ.get(LOG_LEVEL_VARIABLE, DEFAULT_LOG_LEVEL))
+    logger.add(
+        sys.stderr,
+        level=os.environ.get(LOG_LEVEL_VARIABLE, DEFAULT_LOG_LEVEL),
+        diagnose=False,
+    )
 
 
 GUI_EXTRA_MESSAGE = (
