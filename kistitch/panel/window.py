@@ -3,12 +3,16 @@
 another, and brings its own window forward at start (`instance`).
 
 `PanelWindow` stacks, top to bottom: the banner when KiCad or a board is
-missing, Setup (ground nets and automatic refills), the step cards and
-Clean up in a scroll area that takes extra height, and the activity area
-pinned at the bottom. Under a light palette its background is KiCad's
-panel grey (`KICAD_PANEL`), since Qt reads macOS's light window as white. It mirrors its `Controller` on every change and
-keeps no state of its own beyond which parts are open: each click and
-edit goes to the controller, and each refresh sets the widgets from it.
+missing, with Why under it, Setup (ground nets and automatic refills),
+the step cards and Clean up in a scroll area that takes extra height,
+and the activity area pinned at the bottom, with the last action's
+Details. Why and Details each have Copy and, when the session has a log
+file (`log_path`), Open log folder, which shows the file's folder
+through `open_folder`. Under a light palette the window's background is
+KiCad's panel grey (`KICAD_PANEL`), since Qt reads macOS's light window
+as white. It mirrors its `Controller` on every change and keeps no state
+of its own beyond which parts are open: each click and edit goes to the
+controller, and each refresh sets the widgets from it.
 A timer refreshes every 30 s for the relative times in the status lines,
 and every second while an action runs, for its elapsed time.
 
