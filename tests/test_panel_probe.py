@@ -107,6 +107,23 @@ class TestFailures:
         with pytest.raises(NoBoardError):
             prober(FakeKiCad(None))()
 
+    @pytest.mark.parametrize(
+        "error",
+        [
+            ApiError("Expected to be able to retrieve at least one board"),
+            ApiError(
+                "KiCad returned error: no handler available for request of type "
+                "kiapi.common.commands.GetOpenDocuments",
+                code=ApiStatusCode.AS_UNHANDLED,
+            ),
+        ],
+    )
+    def test_no_board_error_carries_kicads_message(self, error: ApiError) -> None:
+        with pytest.raises(NoBoardError) as e:
+            open_board(FakeKiCad(None, error))  # type: ignore[arg-type]
+
+        assert str(e.value) == str(error)
+
     def test_busy_is_raised_as_it_is(self) -> None:
         with pytest.raises(ApiError) as e:
             open_board(FakeKiCad(None, busy()))  # type: ignore[arg-type]

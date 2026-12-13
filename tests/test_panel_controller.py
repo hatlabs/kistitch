@@ -1,8 +1,11 @@
+import importlib.metadata
+import platform
 import subprocess
 import sys
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from pathlib import Path
 
 import pytest
 from kipy.errors import ConnectionError as KiCadConnectionError
@@ -45,6 +48,7 @@ from kistitch.panel.controller import (
     StepFields,
     StitchJob,
     run_job,
+    versions,
 )
 from kistitch.panel.present import Icon, Step, View
 from kistitch.panel.probe import (
@@ -1840,3 +1844,249 @@ def test_pad_vias_has_no_heatmap() -> None:
 
     assert not p.controller.heatmap(Step.PAD_VIAS)
     assert p.spawned.waiting == []
+
+
+def probe_once(p: Panel, answer: Probe | BaseException) -> None:
+    p.prober.answer = answer
+    p.controller.activate()
+    p.finish()
+
+
+def reason(p: Panel) -> str:
+    """The banner's Details without its versions line."""
+    text = p.controller.banner_details
+    suffix = f"\n\n{versions()}"
+    assert text.endswith(suffix)
+    return text.removesuffix(suffix)
+
+
+NO_HANDLER = "KiCad returned error: no handler"
+
+
+class TestBannerDetails:
+    def test_no_board_shows_kicads_text_and_the_versions(self) -> None:
+        p = panel(probe=Prober(NoBoardError(NO_HANDLER)))
+
+        c = p.controller
+        assert c.banner is not None
+        assert c.banner.headline == "No board open"
+        assert c.banner_details == f"{NO_HANDLER}\n\n{versions()}"
+        assert not c.banner_details_open
+
+    def test_no_kicad_shows_kipys_message(self) -> None:
+        p = panel(probe=Prober(KiCadConnectionError("Failed to connect to KiCad")))
+
+        assert p.controller.banner is not None
+        assert p.controller.banner.headline == "Cannot reach KiCad"
+        assert reason(p) == "Failed to connect to KiCad"
+
+    def test_an_unexpected_error_shows_its_line_then_its_traceback_open(
+        self, log: list[str]
+    ) -> None:
+        p = panel(probe=Prober(RuntimeError("boom")))
+
+        c = p.controller
+        assert c.banner is not None
+        assert c.banner.headline == "Cannot reach KiCad"
+        line, traceback = reason(p).split("\n\n", 1)
+        assert line == "RuntimeError: boom"
+        assert traceback.startswith("Traceback (most recent call last):")
+        assert traceback.endswith("RuntimeError: boom")
+        assert c.banner_details_open
+        assert any("The panel's probe failed" in entry for entry in log)
+
+    def test_the_versions_line_names_kistitch_kipy_and_the_os(self) -> None:
+        assert versions() == (
+            f"kistitch {importlib.metadata.version('kistitch')} · "
+            f"kipy {importlib.metadata.version('kicad-python')} · "
+            f"{platform.platform()}"
+        )
+
+    def test_a_successful_probe_clears_it_and_leaves_the_runs_details(self) -> None:
+        p = panel()
+        p.runner.log = ("returnvia: 61 vias planned",)
+        place(p, Step.RETURN, return_result(placement=run_result(placed=61)))
+        probe_once(p, RuntimeError("boom"))
+        assert p.controller.banner_details
+
+        probe_once(p, Probe(BOARD, nets_of(ZONES)))
+
+        c = p.controller
+        assert c.banner is None
+        assert c.banner_details == ""
+        assert not c.banner_details_open
+        assert c.details == "returnvia: 61 vias planned"
+
+    @pytest.mark.parametrize(
+        "stale",
+        [KiCadConnectionError("stale"), Probe(BOARD, nets_of(ZONES))],
+        ids=["failed", "succeeded"],
+    )
+    def test_a_probe_set_aside_leaves_it(self, stale: Probe | BaseException) -> None:
+        p = panel()
+        place(p, Step.POWER, busy())
+        p.controller.activate()
+        p.runner.outcome = NoBoardError("from the run")
+        assert p.controller.try_again()
+        probe_work, run_work = p.spawned.waiting
+        p.spawned.waiting.clear()
+        run_work()
+        p.prober.answer = stale
+
+        probe_work()
+
+        assert p.controller.connection is Connection.NO_BOARD
+        assert reason(p) == "from the run"
+
+    def test_an_identical_failure_keeps_the_text_and_the_users_open_state(
+        self,
+    ) -> None:
+        p = panel(probe=Prober(NoBoardError(NO_HANDLER)))
+        p.controller.set_banner_details_open(True)
+        before = p.controller.banner_details
+
+        probe_once(p, NoBoardError(NO_HANDLER))
+
+        assert p.controller.banner_details == before
+        assert p.controller.banner_details_open
+
+    def test_an_identical_unexpected_error_stays_closed_once_closed(self) -> None:
+        p = panel(probe=Prober(RuntimeError("boom")))
+        assert p.controller.banner_details_open
+        p.controller.set_banner_details_open(False)
+        before = p.controller.banner_details
+
+        probe_once(p, RuntimeError("boom"))
+
+        assert p.controller.banner_details == before
+        assert not p.controller.banner_details_open
+
+    def test_an_unexpected_error_after_an_expected_one_opens(self) -> None:
+        p = panel(probe=Prober(NoBoardError(NO_HANDLER)))
+        p.controller.set_banner_details_open(False)
+
+        probe_once(p, RuntimeError("boom"))
+
+        assert p.controller.banner_details_open
+
+    def test_an_expected_reason_after_an_unexpected_one_stays_open(self) -> None:
+        p = panel(probe=Prober(RuntimeError("boom")))
+
+        probe_once(p, NoBoardError(NO_HANDLER))
+
+        assert reason(p) == NO_HANDLER
+        assert p.controller.banner_details_open
+
+    def test_another_expected_reason_keeps_the_open_state(self) -> None:
+        p = panel(probe=Prober(NoBoardError(NO_HANDLER)))
+        p.controller.set_banner_details_open(True)
+
+        probe_once(p, KiCadConnectionError("refused"))
+
+        assert reason(p) == "refused"
+        assert p.controller.banner_details_open
+
+    def test_the_banner_going_resets_it_to_closed(self) -> None:
+        p = panel(probe=Prober(RuntimeError("boom")))
+        probe_once(p, Probe(BOARD, nets_of(ZONES)))
+
+        probe_once(p, NoBoardError(NO_HANDLER))
+
+        assert not p.controller.banner_details_open
+
+    def test_busy_shows_the_busy_banner_without_details(self) -> None:
+        p = panel(probe=Prober(busy()))
+
+        assert p.controller.banner is not None
+        assert p.controller.banner.headline == "KiCad is busy"
+        assert p.controller.banner_details == ""
+
+    def test_busy_while_a_banner_shows_keeps_the_open_state(self) -> None:
+        p = panel(probe=Prober(NoBoardError(NO_HANDLER)))
+        p.controller.set_banner_details_open(True)
+
+        probe_once(p, busy())
+        assert p.controller.banner is not None
+        assert p.controller.banner.headline == "KiCad is busy"
+        assert p.controller.banner_details == ""
+        probe_once(p, NoBoardError(NO_HANDLER))
+
+        assert reason(p) == NO_HANDLER
+        assert p.controller.banner_details_open
+
+
+class TestHomeRedaction:
+    def test_a_reason_holding_the_home_directory_shows_a_tilde(self) -> None:
+        board = Path.home() / "boards" / "main.kicad_pcb"
+
+        p = panel(probe=Prober(NoBoardError(f"cannot open {board}")))
+
+        assert reason(p) == f"cannot open {Path('~') / 'boards' / 'main.kicad_pcb'}"
+
+    def test_a_runs_log_line_shows_a_tilde(self) -> None:
+        p = panel()
+        p.runner.log = (f"wrote {Path.home() / 'out.png'}",)
+
+        place(p, Step.PAD_VIAS, PADS_PLACED)
+
+        assert p.controller.details == f"wrote {Path('~') / 'out.png'}"
+
+    def test_a_runs_traceback_shows_a_tilde(self) -> None:
+        p = panel()
+
+        place(p, Step.PAD_VIAS, RuntimeError(f"bad {Path.home() / 'x'}"))
+
+        details = p.controller.details
+        assert f"RuntimeError: bad {Path('~') / 'x'}" in details
+        assert str(Path.home()) not in details
+
+
+class TestRunsSetTheBannersReason:
+    def test_a_run_failing_with_no_board_seeds_it_and_keeps_its_own_details(
+        self,
+    ) -> None:
+        p = panel()
+        p.runner.log = ("padvia: reading the board",)
+
+        place(p, Step.PAD_VIAS, NoBoardError(NO_HANDLER))
+
+        c = p.controller
+        assert c.banner is not None
+        assert c.banner.headline == "No board open"
+        assert reason(p) == NO_HANDLER
+        assert c.outcome is not None
+        assert c.outcome.headline == "No board open — nothing changed"
+        assert c.details == "padvia: reading the board"
+
+    def test_a_run_losing_kicad_seeds_it_with_kipys_message(self) -> None:
+        p = panel()
+
+        place(p, Step.PAD_VIAS, KiCadConnectionError("Failed to connect"))
+
+        assert reason(p) == "Failed to connect"
+
+    def test_an_unknown_commit_gives_the_fixed_sentence(self) -> None:
+        p = panel()
+
+        place(
+            p,
+            Step.POWER,
+            stitch_result(
+                (0.0,), placement=run_result(27, commit=CommitOutcome.UNKNOWN)
+            ),
+        )
+
+        assert p.controller.banner is not None
+        assert p.controller.banner.headline == "Cannot reach KiCad"
+        assert reason(p) == (
+            "The connection to KiCad dropped during the commit, so it is not "
+            "known whether the change landed."
+        )
+
+    def test_a_run_failing_unexpectedly_leaves_no_banner(self) -> None:
+        p = panel()
+
+        place(p, Step.PAD_VIAS, RuntimeError("boom"))
+
+        assert p.controller.banner is None
+        assert p.controller.banner_details == ""
