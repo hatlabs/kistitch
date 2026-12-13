@@ -5,12 +5,21 @@ from kipy.errors import ConnectionError as KiCadConnectionError
 from kipy.proto.board.board_types_pb2 import BoardLayer as BL
 from kipy.proto.board.board_types_pb2 import ZoneType
 from kipy.proto.common.envelope_pb2 import ApiStatusCode
-from panel_fakes import BOARD_FILE, PROJECT, FakeBoard, FakeKiCad, busy
+from panel_fakes import (
+    BOARD_FILE,
+    PROJECT,
+    UNHANDLED,
+    FakeBoard,
+    FakeKiCad,
+    busy,
+    unhandled,
+)
 
 from kistitch.panel.probe import (
     BoardId,
     GroundSource,
     NoBoardError,
+    NoPcbEditorError,
     Prober,
     open_board,
 )
@@ -111,18 +120,41 @@ class TestFailures:
         "error",
         [
             ApiError("Expected to be able to retrieve at least one board"),
-            ApiError(
-                "KiCad returned error: no handler available for request of type "
-                "kiapi.common.commands.GetOpenDocuments",
-                code=ApiStatusCode.AS_UNHANDLED,
-            ),
+            ApiError(f"{UNHANDLED} (another status)"),
         ],
+        ids=["kipys-own", "no-handler-text"],
     )
-    def test_no_board_error_carries_kicads_message(self, error: ApiError) -> None:
+    def test_any_other_api_error_is_a_plain_no_board_error(
+        self, error: ApiError
+    ) -> None:
+        assert error.code == ApiStatusCode.AS_BAD_REQUEST
+
         with pytest.raises(NoBoardError) as e:
             open_board(FakeKiCad(None, error))  # type: ignore[arg-type]
 
+        assert type(e.value) is NoBoardError
         assert str(e.value) == str(error)
+
+    @pytest.mark.parametrize(
+        "error",
+        [unhandled(), ApiError("other text", code=ApiStatusCode.AS_UNHANDLED)],
+        ids=["get-open-documents", "any-text"],
+    )
+    def test_no_handler_for_the_board_is_no_pcb_editor(self, error: ApiError) -> None:
+        with pytest.raises(NoPcbEditorError) as e:
+            open_board(FakeKiCad(None, error))  # type: ignore[arg-type]
+
+        assert str(e.value) == str(error)
+
+    def test_the_connection_is_kept_when_no_pcb_editor_answers(self) -> None:
+        kicad = FakeKiCad(four_layer_board(), unhandled())
+        probe = prober(kicad)
+        with pytest.raises(NoPcbEditorError):
+            probe()
+
+        kicad.error = None
+
+        assert probe().board.name == BOARD_FILE
 
     def test_busy_is_raised_as_it_is(self) -> None:
         with pytest.raises(ApiError) as e:

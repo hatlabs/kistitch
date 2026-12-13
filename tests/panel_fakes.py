@@ -32,6 +32,18 @@ def busy() -> ApiError:
     return ApiError("busy", code=ApiStatusCode.AS_BUSY)
 
 
+UNHANDLED = (
+    "KiCad returned error: no handler available for request of type "
+    "kiapi.common.commands.GetOpenDocuments"
+)
+
+
+def unhandled() -> ApiError:
+    """What KiCad answers the board request with when no PCB editor
+    handles it."""
+    return ApiError(UNHANDLED, code=ApiStatusCode.AS_UNHANDLED)
+
+
 @dataclass
 class FakeBoard:
     zones: list[kbt.Zone] = field(default_factory=list)

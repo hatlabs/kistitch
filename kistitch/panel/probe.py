@@ -20,7 +20,7 @@ from kipy.util.board_layer import canonical_name
 from shapely.geometry import Polygon
 
 from kistitch.returnvia import FALLBACK_GROUND
-from kistitch.snapshot import Snapshot, Zone, kicad_busy
+from kistitch.snapshot import Snapshot, Zone, kicad_busy, kicad_unhandled
 
 PROBE_TIMEOUT_MS = 10_000
 """A probe's KiCad timeout: it reads little, and a stuck one blocks the
@@ -29,6 +29,10 @@ next."""
 
 class NoBoardError(RuntimeError):
     """KiCad has no board open in its PCB editor."""
+
+
+class NoPcbEditorError(NoBoardError):
+    """The KiCad that answered has no PCB editor to serve the board."""
 
 
 class BoardSwitchedError(RuntimeError):
@@ -90,13 +94,16 @@ def connect(timeout_ms: int) -> kipy.KiCad:
 
 
 def open_board(kicad: kipy.KiCad) -> kipy.board.Board:
-    """The board open in KiCad's PCB editor; `NoBoardError` when there is
-    none, and KiCad's busy error as it is."""
+    """The board open in KiCad's PCB editor; `NoPcbEditorError` when no
+    PCB editor answers, `NoBoardError` when there is no board, and KiCad's
+    busy error as it is."""
     try:
         return kicad.get_board()
     except ApiError as e:
         if kicad_busy(e):
             raise
+        if kicad_unhandled(e):
+            raise NoPcbEditorError(str(e)) from None
         raise NoBoardError(str(e)) from None
 
 
