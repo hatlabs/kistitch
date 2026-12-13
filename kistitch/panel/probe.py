@@ -17,6 +17,7 @@ from kipy.errors import ApiError
 from kipy.errors import ConnectionError as KiCadConnectionError
 from kipy.proto.board.board_types_pb2 import ZoneType
 from kipy.util.board_layer import canonical_name
+from loguru import logger
 from shapely.geometry import Polygon
 
 from kistitch.returnvia import FALLBACK_GROUND
@@ -132,9 +133,25 @@ def read_nets(board: kipy.board.Board) -> BoardNets:
     )
 
 
+def log_version(kicad: kipy.KiCad) -> None:
+    """Log KiCad's version for the log file's reader; a failure to read it
+    is logged too and changes nothing else, except a lost connection, which
+    is raised so the probe ends without waiting out a second request."""
+    try:
+        version = kicad.get_version()
+    except KiCadConnectionError:
+        raise
+    # The version is only for the log; no other failure may change a probe.
+    except Exception as e:  # noqa: BLE001
+        logger.debug(f"Cannot read KiCad's version: {e}")
+        return
+    logger.info(f"Connected to KiCad {version.full_version}")
+
+
 class Prober:
     """Reads the board on one KiCad connection of its own, made on first
-    use and made again after it is lost. Not for two threads at once."""
+    use and made again after it is lost, and logs KiCad's version on each
+    new one. Not for two threads at once."""
 
     def __init__(
         self, make: Callable[[], kipy.KiCad] = lambda: connect(PROBE_TIMEOUT_MS)
@@ -146,6 +163,7 @@ class Prober:
         try:
             if self._kicad is None:
                 self._kicad = self._make()
+                log_version(self._kicad)
             board = open_board(self._kicad)
             return Probe(board_id(board), read_nets(board))
         except KiCadConnectionError:
