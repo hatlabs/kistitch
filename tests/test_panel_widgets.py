@@ -2,6 +2,7 @@
 extra."""
 
 import os
+import re
 import threading
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -32,8 +33,10 @@ from PySide6.QtCore import QCoreApplication, QPoint, QPointF, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QPalette, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
+    QAbstractButton,
     QApplication,
     QCheckBox,
+    QLabel,
     QMessageBox,
     QPushButton,
     QToolButton,
@@ -53,6 +56,7 @@ from kistitch.panel.controller import (
     StitchJob,
 )
 from kistitch.panel.present import Icon, Step, View
+from kistitch.panel.probe import NoBoardError
 from kistitch.panel.widgets import ERROR_DARK, NetDropDown
 from kistitch.panel.window import (
     CLOSE_QUESTION,
@@ -875,6 +879,89 @@ class TestDetails:
 
         assert details.disclosure.text() == "D&etails"
         assert details.copy.text() == "Cop&y"
+
+
+NO_HANDLER = "KiCad returned error: no handler"
+
+
+def mnemonics(w: QWidget) -> list[str]:
+    """The mnemonic letters of the visible buttons and labels in `w`."""
+    texts = [b.text() for b in w.findChildren(QAbstractButton) if b.isVisible()]
+    texts += [
+        label.text()
+        for label in w.findChildren(QLabel)
+        if label.isVisible() and label.buddy() is not None
+    ]
+    return [
+        m.lower() for t in texts for m in re.findall(r"&([^&])", t.replace("&&", ""))
+    ]
+
+
+class TestBannerDetails:
+    def test_a_failed_probe_shows_why_and_copies_it(self, make: Make) -> None:
+        w = make(Prober(NoBoardError(NO_HANDLER))).window
+        details = w.banner.details
+        assert details.isVisible()
+        assert details.disclosure.text() == "Why"
+        assert not details.box.isVisible()
+        assert not w.activity.details.isVisible()
+
+        details.disclosure.click()
+
+        assert details.box.isVisible()
+        assert w.controller.banner_details_open
+        assert details.text.toPlainText() == w.controller.banner_details
+        assert details.text.toPlainText().startswith(NO_HANDLER)
+        details.copy.click()
+        assert QGuiApplication.clipboard().text() == w.controller.banner_details
+
+    def test_an_unexpected_probe_error_opens_by_itself(self, make: Make) -> None:
+        w = make(Prober(RuntimeError("boom"))).window
+
+        assert w.banner.details.box.isVisible()
+        assert w.banner.details.text.toPlainText().startswith("RuntimeError: boom")
+
+    def test_the_busy_banner_has_none(self, make: Make) -> None:
+        w = make(Prober(busy())).window
+
+        assert w.banner.isVisible()
+        assert not w.banner.details.isVisible()
+
+    def test_a_successful_retry_hides_it_with_the_banner(self, make: Make) -> None:
+        prober = Prober(NoBoardError(NO_HANDLER))
+        w = make(prober).window
+        w.banner.details.disclosure.click()
+        prober.answer = Prober().answer
+
+        w.banner.retry.click()
+        settle()
+
+        assert not w.banner.isVisible()
+        assert not w.controller.banner_details_open
+
+    def test_both_boxes_share_no_mnemonic_and_name_their_box(self, make: Make) -> None:
+        m = make()
+        m.runner.log = ("padvia: reading the board",)
+        m.runner.outcome = NoBoardError(NO_HANDLER)
+        m.window.cards[Step.PAD_VIAS].place.click()
+        m.held.finish()
+        w = m.window
+        w.banner.details.disclosure.click()
+        w.activity.details.disclosure.click()
+        assert w.banner.details.box.isVisible()
+        assert w.activity.details.box.isVisible()
+
+        letters = mnemonics(w)
+        assert len(letters) == len(set(letters)), letters
+        assert "&" not in w.banner.details.disclosure.text()
+        assert "&" not in w.banner.details.copy.text()
+        names = [
+            control.accessibleName()
+            for box in (w.banner.details, w.activity.details)
+            for control in (box.disclosure, box.text, box.copy)
+        ]
+        assert all(names)
+        assert len(set(names)) == len(names)
 
 
 class TestPoster:

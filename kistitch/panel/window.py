@@ -162,6 +162,14 @@ RUN_DETAILS = DetailsLabels(
     "The last action's details",
     "Copy the last action's details",
 )
+BANNER_DETAILS = DetailsLabels(
+    "Why",
+    "Copy",
+    "Why: details of the banner",
+    "The banner's details",
+    "Copy the banner's details",
+)
+"""No mnemonics: both boxes can show at once, and the run's has them."""
 
 
 class Poster(QObject):
@@ -515,7 +523,8 @@ class CleanUp(QWidget):
 
 
 class BannerBox(QFrame):
-    """Why nothing below can run: KiCad can't be reached or has no board."""
+    """Why nothing below can run: KiCad can't be reached or has no board,
+    with the error behind it in Why."""
 
     def __init__(self, controller: Controller) -> None:
         super().__init__()
@@ -526,12 +535,15 @@ class BannerBox(QFrame):
         self.icon = IconLabel()
         self.headline = bold(wrapped())
         self.body = wrapped()
+        self.details = DetailsBox(BANNER_DETAILS)
+        self.details.disclosure.disclosed.connect(controller.set_banner_details_open)
         self.retry = QPushButton("Re&try")
         self.retry.clicked.connect(controller.retry)
         grid.addWidget(self.icon, 0, 0, Qt.AlignmentFlag.AlignTop)
         grid.addWidget(self.headline, 0, 1)
         grid.addWidget(self.body, 1, 1)
-        grid.addLayout(button_row(self.retry), 2, 1)
+        grid.addWidget(self.details, 2, 1)
+        grid.addLayout(button_row(self.retry), 3, 1)
         grid.setColumnStretch(1, 1)
 
     def refresh(self) -> None:
@@ -541,6 +553,8 @@ class BannerBox(QFrame):
             self.icon.show_icon(Icon.WARNING if banner is BUSY_BANNER else Icon.ERROR)
             self.headline.setText(banner.headline)
             self.body.setText(banner.body)
+        c = self.controller
+        self.details.show_details(c.banner_details, c.banner_details_open)
 
 
 class ActivityArea(QWidget):
@@ -749,6 +763,7 @@ class PanelWindow(QWidget):
         listed.addWidget(self.cleanup)
         listed.addStretch(1)
         self.cleanup.opened.connect(self._fit)
+        self.banner.details.disclosure.disclosed.connect(lambda _shown: self._fit())
         self.activity.details.disclosure.disclosed.connect(lambda _shown: self._fit())
         self.steps = StepList(steps)
         steps.installEventFilter(self)
