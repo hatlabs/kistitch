@@ -6,6 +6,7 @@ import re
 import threading
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -17,6 +18,7 @@ if TYPE_CHECKING:
 pytest.importorskip("PySide6.QtWidgets", exc_type=ModuleNotFoundError)
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
+import PySide6
 from kipy.errors import ConnectionError as KiCadConnectionError
 from loguru import logger
 from panel_fakes import (
@@ -56,6 +58,7 @@ from kistitch.panel.controller import (
     ReturnJob,
     StitchJob,
 )
+from kistitch.panel.instance import Claim
 from kistitch.panel.present import Icon, Step, View
 from kistitch.panel.probe import NoBoardError, NoPcbEditorError
 from kistitch.panel.widgets import ERROR_DARK, NetDropDown
@@ -68,6 +71,7 @@ from kistitch.panel.window import (
     WIDTH,
     PanelWindow,
     Poster,
+    start_log,
 )
 from kistitch.pourstitch import StitchClass
 from kistitch.progress import Stage
@@ -1006,3 +1010,39 @@ class TestPoster:
         assert poster.post(lambda: None)
         poster.close()
         assert not poster.post(lambda: None)
+
+
+@pytest.mark.usefixtures("restore_logging")
+class TestSessionLog:
+    SOCKET = "ipc:///tmp/kicad/api.sock"
+
+    def test_a_start_that_raised_another_panel_opens_no_log(
+        self, tmp_path: Path
+    ) -> None:
+        assert start_log(Claim.RAISED, self.SOCKET, str(tmp_path)) is None
+
+        assert list(tmp_path.iterdir()) == []
+
+    @pytest.mark.parametrize("claim", [Claim.SERVING, Claim.ALONE])
+    def test_a_claimed_panel_logs_in_the_logs_folder_with_its_claim(
+        self, tmp_path: Path, claim: Claim
+    ) -> None:
+        path = start_log(claim, self.SOCKET, str(tmp_path))
+
+        assert path is not None
+        assert path.parent == tmp_path / "logs"
+        text = path.read_text(encoding="utf-8")
+        assert f"Instance claim: {claim.name}" in text
+        assert f"PySide6 {PySide6.__version__}" in text
+        assert f"KiCad socket: {self.SOCKET}" in text
+
+    def test_no_app_data_location_is_no_log(self) -> None:
+        assert start_log(Claim.SERVING, self.SOCKET, "") is None
+
+    def test_the_window_keeps_the_logs_path(self, app: QApplication) -> None:
+        log = Path("/var/log/kistitch-panel.log")
+        w = PanelWindow(Prober(), Runner(stages=()), spawn=Held(), log_path=log)
+
+        assert w.log_path == log
+        w.poster.close()
+        w.deleteLater()

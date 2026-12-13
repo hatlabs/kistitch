@@ -19,6 +19,7 @@ ends or commits; while it commits, the window waits for the push but not
 the refill after it (`Controller.close`).
 """
 
+import os
 import signal
 import sys
 import threading
@@ -26,8 +27,18 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
 from functools import partial
+from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal
+import PySide6
+from PySide6.QtCore import (
+    QEvent,
+    QObject,
+    QSize,
+    QStandardPaths,
+    Qt,
+    QTimer,
+    Signal,
+)
 from PySide6.QtGui import (
     QAction,
     QActionGroup,
@@ -77,6 +88,7 @@ from kistitch.panel.instance import (
     serve,
     server_name,
 )
+from kistitch.panel.logfile import open_log
 from kistitch.panel.present import OVERLAY_LAYERS, Confirmation, Icon, Step, View
 from kistitch.panel.probe import Probe, Prober
 from kistitch.panel.widgets import (
@@ -106,6 +118,10 @@ from kistitch.panel.widgets import (
     wrapped,
 )
 
+APPLICATION_NAME = "kistitch"
+"""Qt's application name, which names the panel's app data folder."""
+LOG_FOLDER = "logs"
+"""The log files' folder in the app data folder."""
 WIDTH = 420
 MIN_WIDTH = 380
 MARGINS = (12, 10, 12, 10)
@@ -703,8 +719,11 @@ class PanelWindow(QWidget):
         *,
         spawn: Spawn,
         clock: Callable[[], datetime] = datetime.now,
+        log_path: Path | None = None,
     ) -> None:
         super().__init__()
+        self.log_path = log_path
+        """The session's log file; None when it could not be opened."""
         self._sized = False
         self._fitting = False
         self._user_sized = False
@@ -966,15 +985,33 @@ def start_thread(work: Callable[[], None], *, daemon: bool) -> None:
     threading.Thread(target=work, daemon=daemon).start()
 
 
+def start_log(outcome: Claim, socket: str, location: str) -> Path | None:
+    """The session's log file in the `logs` folder of the app data
+    `location`, for a panel that claimed its instance; None for a start
+    that only raised another panel, which leaves no file."""
+    if outcome == Claim.RAISED:
+        return None
+    folder = os.path.join(location, LOG_FOLDER) if location else ""
+    return open_log(
+        folder, socket=socket, claim=outcome.name, pyside=PySide6.__version__
+    )
+
+
 def main() -> None:
     """Open the panel and run until it is closed, or, when a panel for the
     same KiCad is open, bring that one forward and return (`instance`)."""
     app = QApplication(sys.argv)
+    app.setApplicationName(APPLICATION_NAME)
     app.setStyle("Fusion")
-    outcome, server = claim(server_name(kicad_socket(), kicad_token()))
+    socket = kicad_socket()
+    outcome, server = claim(server_name(socket, kicad_token()))
+    location = QStandardPaths.writableLocation(
+        QStandardPaths.StandardLocation.AppLocalDataLocation
+    )
+    log_path = start_log(outcome, socket, location)
     if outcome == Claim.RAISED:
         return
-    window = PanelWindow(Prober(), run_job, spawn=start_thread)
+    window = PanelWindow(Prober(), run_job, spawn=start_thread, log_path=log_path)
     serve(server, partial(bring_forward, window))
     bring_forward(window)
     window.controller.activate()
