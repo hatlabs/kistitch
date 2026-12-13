@@ -34,7 +34,6 @@ from PySide6.QtGui import (
     QCloseEvent,
     QColor,
     QFont,
-    QGuiApplication,
     QKeyEvent,
     QPalette,
     QResizeEvent,
@@ -50,7 +49,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QMenu,
     QMessageBox,
-    QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QScrollArea,
@@ -89,6 +87,8 @@ from kistitch.panel.widgets import (
     PALETTE_CHANGES,
     AccentBar,
     Caption,
+    DetailsBox,
+    DetailsLabels,
     Disclosure,
     FocusedSpinBox,
     IconLabel,
@@ -114,7 +114,6 @@ SCREEN_SHARE = 0.9
 """The most of the screen's height the window takes by itself."""
 IDLE_TICK_MS = 30_000
 RUN_TICK_MS = 1_000
-DETAILS_LINES = 6
 DISTANCE_MAX = 100.0
 DISTANCE_STEP = 0.1
 CARD_GAP = 6
@@ -156,6 +155,13 @@ REMOVE_TEXT = (
     "hand-placed ones included"
 )
 CLOSE_QUESTION = "A step is running. Cancel it and close?"
+RUN_DETAILS = DetailsLabels(
+    "D&etails",
+    "Cop&y",
+    "Details of the last action",
+    "The last action's details",
+    "Copy the last action's details",
+)
 
 
 class Poster(QObject):
@@ -609,27 +615,9 @@ class ActivityArea(QWidget):
         grid.setColumnStretch(1, 1)
         column.addWidget(self.ended)
 
-        self.details = Disclosure("D&etails")
-        self.details.disclosed.connect(controller.set_details_open)
-        column.addWidget(self.details, 0, Qt.AlignmentFlag.AlignLeft)
-        self.log = QPlainTextEdit()
-        self.log.setReadOnly(True)
-        self.log.setFixedHeight(
-            self.log.fontMetrics().lineSpacing() * DETAILS_LINES
-            + 2 * self.log.frameWidth()
-            + 2 * round(self.log.document().documentMargin())
-        )
-        self.copy = QPushButton("Cop&y")
-        self.copy.clicked.connect(self._copy)
-        self.log_box = QWidget()
-        log = QVBoxLayout(self.log_box)
-        log.setContentsMargins(0, 0, 0, 0)
-        log.addWidget(self.log)
-        log.addLayout(button_row(self.copy))
-        column.addWidget(self.log_box)
-
-    def _copy(self) -> None:
-        QGuiApplication.clipboard().setText(self.log.toPlainText())
+        self.details = DetailsBox(RUN_DETAILS)
+        self.details.disclosure.disclosed.connect(controller.set_details_open)
+        column.addWidget(self.details)
 
     def refresh(self) -> None:
         c = self.controller
@@ -661,12 +649,7 @@ class ActivityArea(QWidget):
             self.time.setText(c.outcome_time)
             set_text(self.body, outcome.body)
         self.try_row.setVisible(c.try_again_available)
-        details = c.details
-        if self.log.toPlainText() != details:
-            self.log.setPlainText(details)
-        self.details.setVisible(idle and bool(details))
-        self.details.set_open(c.details_open, notify=False)
-        self.log_box.setVisible(idle and bool(details) and c.details_open)
+        self.details.show_details(c.details, c.details_open, shown=idle)
 
 
 class StepList(QScrollArea):
@@ -766,7 +749,7 @@ class PanelWindow(QWidget):
         listed.addWidget(self.cleanup)
         listed.addStretch(1)
         self.cleanup.opened.connect(self._fit)
-        self.activity.details.disclosed.connect(lambda _shown: self._fit())
+        self.activity.details.disclosure.disclosed.connect(lambda _shown: self._fit())
         self.steps = StepList(steps)
         steps.installEventFilter(self)
         column.addWidget(self.steps, 1)

@@ -858,17 +858,23 @@ class TestDetails:
         m.runner.outcome = return_result(placement=run_result(placed=61))
         m.window.cards[Step.RETURN].place.click()
         m.held.finish()
-        activity = m.window.activity
-        assert activity.details.isVisible()
-        assert not activity.log_box.isVisible()
+        details = m.window.activity.details
+        assert details.isVisible()
+        assert not details.box.isVisible()
 
-        activity.details.click()
+        details.disclosure.click()
         m.window.cards[Step.RETURN].place.click()
         m.held.finish()
 
-        assert activity.log_box.isVisible()
-        activity.copy.click()
+        assert details.box.isVisible()
+        details.copy.click()
         assert QGuiApplication.clipboard().text() == "returnvia: 61 vias planned"
+
+    def test_the_runs_box_keeps_its_labels(self, make: Make) -> None:
+        details = make().window.activity.details
+
+        assert details.disclosure.text() == "D&etails"
+        assert details.copy.text() == "Cop&y"
 
 
 class TestPoster:

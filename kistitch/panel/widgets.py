@@ -9,9 +9,10 @@ picked again when the palette changes, as when the system turns dark.
 """
 
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 
 from PySide6.QtCore import QEvent, QPoint, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPalette, QWheelEvent
+from PySide6.QtGui import QColor, QFont, QGuiApplication, QPalette, QWheelEvent
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -22,6 +23,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMenu,
+    QPlainTextEdit,
     QPushButton,
     QSizePolicy,
     QStyle,
@@ -47,6 +49,8 @@ LINE_GAP = 2
 """px between the lines of one block of text."""
 ITEM_GAP = 6
 """px between items side by side, such as an icon and its text."""
+DETAILS_LINES = 6
+"""The height of a Details box's text, in lines."""
 POPUP_MARGINS = (8, 6, 8, 6)
 """A net drop-down's popup: left, top, right, bottom, px."""
 PALETTE_CHANGES = (QEvent.Type.PaletteChange, QEvent.Type.ApplicationPaletteChange)
@@ -173,6 +177,62 @@ class Disclosure(QToolButton):
         self.setArrowType(Qt.ArrowType.DownArrow if shown else Qt.ArrowType.RightArrow)
         if notify:
             self.disclosed.emit(shown)
+
+
+@dataclass(frozen=True)
+class DetailsLabels:
+    """A Details box's title and Copy button as shown, with any mnemonic,
+    and its controls' accessible names, which say which box they belong
+    to."""
+
+    title: str
+    copy: str
+    title_name: str
+    text_name: str
+    copy_name: str
+
+
+class DetailsBox(QWidget):
+    """A disclosure over a read-only text and its Copy button; the
+    disclosure's `disclosed` hears each click."""
+
+    def __init__(self, labels: DetailsLabels) -> None:
+        super().__init__()
+        column = QVBoxLayout(self)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(LINE_GAP)
+        self.disclosure = Disclosure(labels.title)
+        self.disclosure.setAccessibleName(labels.title_name)
+        column.addWidget(self.disclosure, 0, Qt.AlignmentFlag.AlignLeft)
+        self.text = QPlainTextEdit()
+        self.text.setReadOnly(True)
+        self.text.setAccessibleName(labels.text_name)
+        self.text.setFixedHeight(
+            self.text.fontMetrics().lineSpacing() * DETAILS_LINES
+            + 2 * self.text.frameWidth()
+            + 2 * round(self.text.document().documentMargin())
+        )
+        self.copy = QPushButton(labels.copy)
+        self.copy.setAccessibleName(labels.copy_name)
+        self.copy.clicked.connect(self._copy)
+        self.box = QWidget()
+        box = QVBoxLayout(self.box)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.addWidget(self.text)
+        box.addLayout(button_row(self.copy))
+        column.addWidget(self.box)
+
+    def _copy(self) -> None:
+        QGuiApplication.clipboard().setText(self.text.toPlainText())
+
+    def show_details(self, text: str, is_open: bool, *, shown: bool = True) -> None:
+        """Show `text`, open or closed; the box hides when it is empty or
+        not `shown`."""
+        if self.text.toPlainText() != text:
+            self.text.setPlainText(text)
+        self.setVisible(shown and bool(text))
+        self.disclosure.set_open(is_open, notify=False)
+        self.box.setVisible(is_open)
 
 
 class NetDropDown(QComboBox):
