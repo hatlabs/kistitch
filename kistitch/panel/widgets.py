@@ -10,6 +10,7 @@ picked again when the palette changes, as when the system turns dark.
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 from PySide6.QtCore import QEvent, QPoint, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QPalette, QWheelEvent
@@ -181,22 +182,30 @@ class Disclosure(QToolButton):
 
 @dataclass(frozen=True)
 class DetailsLabels:
-    """A Details box's title and Copy button as shown, with any mnemonic,
+    """A Details box's title and buttons as shown, with any mnemonic,
     and its controls' accessible names, which say which box they belong
     to."""
 
     title: str
     copy: str
+    log: str
     title_name: str
     text_name: str
     copy_name: str
+    log_name: str
 
 
 class DetailsBox(QWidget):
-    """A disclosure over a read-only text and its Copy button; the
-    disclosure's `disclosed` hears each click."""
+    """A disclosure over a read-only text, its Copy button and, when the
+    session has a log file, a button that opens the file's folder with
+    `open_folder`; the disclosure's `disclosed` hears each click."""
 
-    def __init__(self, labels: DetailsLabels) -> None:
+    def __init__(
+        self,
+        labels: DetailsLabels,
+        log_path: Path | None,
+        open_folder: Callable[[Path], object],
+    ) -> None:
         super().__init__()
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
@@ -215,11 +224,18 @@ class DetailsBox(QWidget):
         self.copy = QPushButton(labels.copy)
         self.copy.setAccessibleName(labels.copy_name)
         self.copy.clicked.connect(self._copy)
+        self.log = QPushButton(labels.log)
+        self.log.setAccessibleName(labels.log_name)
+        if log_path is None:
+            self.log.hide()
+        else:
+            self.log.setToolTip(f"This session's log: {log_path.name}")
+            self.log.clicked.connect(lambda: open_folder(log_path.parent))
         self.box = QWidget()
         box = QVBoxLayout(self.box)
         box.setContentsMargins(0, 0, 0, 0)
         box.addWidget(self.text)
-        box.addLayout(button_row(self.copy))
+        box.addLayout(button_row(self.log, self.copy))
         column.addWidget(self.box)
 
     def _copy(self) -> None:

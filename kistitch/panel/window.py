@@ -37,6 +37,7 @@ from PySide6.QtCore import (
     QStandardPaths,
     Qt,
     QTimer,
+    QUrl,
     Signal,
 )
 from PySide6.QtGui import (
@@ -44,6 +45,7 @@ from PySide6.QtGui import (
     QActionGroup,
     QCloseEvent,
     QColor,
+    QDesktopServices,
     QFont,
     QKeyEvent,
     QPalette,
@@ -174,16 +176,20 @@ CLOSE_QUESTION = "A step is running. Cancel it and close?"
 RUN_DETAILS = DetailsLabels(
     "D&etails",
     "Cop&y",
+    "Open &log folder",
     "Details of the last action",
     "The last action's details",
     "Copy the last action's details",
+    "Open the log folder, from the last action's details",
 )
 BANNER_DETAILS = DetailsLabels(
     "Why",
     "Copy",
+    "Open log folder",
     "Why: details of the banner",
     "The banner's details",
     "Copy the banner's details",
+    "Open the log folder, from the banner's details",
 )
 """No mnemonics: both boxes can show at once, and the run's has them."""
 
@@ -224,6 +230,11 @@ def indented(widget: QWidget, left: int) -> QWidget:
     row.setContentsMargins(left, 0, 0, 0)
     row.addWidget(widget)
     return holder
+
+
+def open_folder(folder: Path) -> bool:
+    """Show `folder` in the system's file manager; whether it opened."""
+    return QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
 
 def label_for(text: str, buddy: QWidget) -> QLabel:
@@ -542,7 +553,12 @@ class BannerBox(QFrame):
     """Why nothing below can run: KiCad can't be reached or has no board,
     with the error behind it in Why."""
 
-    def __init__(self, controller: Controller) -> None:
+    def __init__(
+        self,
+        controller: Controller,
+        log_path: Path | None,
+        open_folder: Callable[[Path], object],
+    ) -> None:
         super().__init__()
         self.controller = controller
         self.setFrameShape(QFrame.Shape.StyledPanel)
@@ -551,7 +567,7 @@ class BannerBox(QFrame):
         self.icon = IconLabel()
         self.headline = bold(wrapped())
         self.body = wrapped()
-        self.details = DetailsBox(BANNER_DETAILS)
+        self.details = DetailsBox(BANNER_DETAILS, log_path, open_folder)
         self.details.disclosure.disclosed.connect(controller.set_banner_details_open)
         self.retry = QPushButton("Re&try")
         self.retry.clicked.connect(controller.retry)
@@ -577,7 +593,12 @@ class ActivityArea(QWidget):
     """What runs now, with its progress and Cancel; else the last outcome
     with Try again and Details, or what the panel waits for."""
 
-    def __init__(self, controller: Controller) -> None:
+    def __init__(
+        self,
+        controller: Controller,
+        log_path: Path | None,
+        open_folder: Callable[[Path], object],
+    ) -> None:
         super().__init__()
         self.controller = controller
         column = QVBoxLayout(self)
@@ -645,7 +666,7 @@ class ActivityArea(QWidget):
         grid.setColumnStretch(1, 1)
         column.addWidget(self.ended)
 
-        self.details = DetailsBox(RUN_DETAILS)
+        self.details = DetailsBox(RUN_DETAILS, log_path, open_folder)
         self.details.disclosure.disclosed.connect(controller.set_details_open)
         column.addWidget(self.details)
 
@@ -720,6 +741,7 @@ class PanelWindow(QWidget):
         spawn: Spawn,
         clock: Callable[[], datetime] = datetime.now,
         log_path: Path | None = None,
+        open_folder: Callable[[Path], object] = open_folder,
     ) -> None:
         super().__init__()
         self.log_path = log_path
@@ -745,13 +767,13 @@ class PanelWindow(QWidget):
         self.close_box: QMessageBox | None = None
 
         c = self.controller
-        self.banner = BannerBox(c)
+        self.banner = BannerBox(c, log_path, open_folder)
         self.setup = Setup(c)
         self.cards = {
             step: StepCard(step, number, c) for number, step in enumerate(Step, 1)
         }
         self.cleanup = CleanUp(c)
-        self.activity = ActivityArea(c)
+        self.activity = ActivityArea(c, log_path, open_folder)
         self._lay_out()
         self._timer = QTimer(self)
         self._timer.timeout.connect(self.refresh)

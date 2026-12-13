@@ -145,6 +145,8 @@ class Made:
     runner: Runner
     clock: Clock
     held: Held
+    opened: list[Path]
+    """The folders Open log folder asked to open."""
 
 
 Make = Callable[..., Made]
@@ -157,16 +159,25 @@ def make(app: QApplication) -> Iterator[Make]:
     def build(
         prober: Prober | None = None,
         spawn: Callable[..., None] | None = None,
+        log_path: Path | None = None,
     ) -> Made:
         runner = Runner(stages=())
         clock = Clock()
         held = Held()
-        w = PanelWindow(prober or Prober(), runner, spawn=spawn or held, clock=clock)
+        opened: list[Path] = []
+        w = PanelWindow(
+            prober or Prober(),
+            runner,
+            spawn=spawn or held,
+            clock=clock,
+            log_path=log_path,
+            open_folder=opened.append,
+        )
         made.append(w)
         w.show()
         w.controller.activate()
         settle()
-        return Made(w, runner, clock, held)
+        return Made(w, runner, clock, held, opened)
 
     yield build
     for w in made:
@@ -967,28 +978,69 @@ class TestBannerDetails:
         assert not w.controller.banner_details_open
 
     def test_both_boxes_share_no_mnemonic_and_name_their_box(self, make: Make) -> None:
-        m = make()
-        m.runner.log = ("padvia: reading the board",)
-        m.runner.outcome = NoBoardError(NO_HANDLER)
-        m.window.cards[Step.PAD_VIAS].place.click()
-        m.held.finish()
-        w = m.window
-        w.banner.details.disclosure.click()
-        w.activity.details.disclosure.click()
-        assert w.banner.details.box.isVisible()
-        assert w.activity.details.box.isVisible()
+        w = both_boxes_open(make(log_path=LOG))
+        assert w.banner.details.log.isVisible()
+        assert w.activity.details.log.isVisible()
 
         letters = mnemonics(w)
         assert len(letters) == len(set(letters)), letters
         assert "&" not in w.banner.details.disclosure.text()
         assert "&" not in w.banner.details.copy.text()
+        assert "&" not in w.banner.details.log.text()
         names = [
             control.accessibleName()
             for box in (w.banner.details, w.activity.details)
-            for control in (box.disclosure, box.text, box.copy)
+            for control in (box.disclosure, box.text, box.copy, box.log)
         ]
         assert all(names)
         assert len(set(names)) == len(names)
+
+
+LOG = Path("/var/log/kistitch/kistitch-panel-20261213-101500-4242.log")
+
+
+def both_boxes_open(m: Made) -> PanelWindow:
+    """`m`'s window after a run that failed with no board, with the
+    banner's and the run's Details open."""
+    m.runner.log = ("padvia: reading the board",)
+    m.runner.outcome = NoBoardError(NO_HANDLER)
+    m.window.cards[Step.PAD_VIAS].place.click()
+    m.held.finish()
+    w = m.window
+    w.banner.details.disclosure.click()
+    w.activity.details.disclosure.click()
+    assert w.banner.details.box.isVisible()
+    assert w.activity.details.box.isVisible()
+    return w
+
+
+class TestOpenLogFolder:
+    @pytest.mark.parametrize("box", ["banner", "activity"])
+    def test_opens_the_logs_folder_and_names_the_file(
+        self, make: Make, box: str
+    ) -> None:
+        m = make(log_path=LOG)
+        w = both_boxes_open(m)
+        details = getattr(w, box).details
+
+        details.log.click()
+
+        assert m.opened == [LOG.parent]
+        assert LOG.name in details.log.toolTip()
+
+    def test_hidden_in_both_boxes_without_a_log_file(self, make: Make) -> None:
+        w = both_boxes_open(make())
+
+        assert not w.banner.details.log.isVisible()
+        assert not w.activity.details.log.isVisible()
+
+    def test_the_runs_button_has_a_mnemonic_and_the_banners_none(
+        self, make: Make
+    ) -> None:
+        w = make(log_path=LOG).window
+
+        assert w.activity.details.log.text() == "Open &log folder"
+        assert w.banner.details.log.text() == "Open log folder"
 
 
 class TestPoster:
