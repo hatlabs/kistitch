@@ -21,6 +21,7 @@ from kipy.errors import ConnectionError as KiCadConnectionError
 from loguru import logger
 from panel_fakes import (
     BOARD,
+    UNHANDLED,
     Clock,
     Prober,
     Runner,
@@ -56,7 +57,7 @@ from kistitch.panel.controller import (
     StitchJob,
 )
 from kistitch.panel.present import Icon, Step, View
-from kistitch.panel.probe import NoBoardError
+from kistitch.panel.probe import NoBoardError, NoPcbEditorError
 from kistitch.panel.widgets import ERROR_DARK, NetDropDown
 from kistitch.panel.window import (
     CLOSE_QUESTION,
@@ -835,6 +836,28 @@ class TestConnection:
         assert w.banner.icon.icon is Icon.WARNING
         assert w.banner.retry.isVisible()
         assert not any(c.place.isEnabled() for c in w.cards.values())
+
+    def test_no_pcb_editor_shows_its_banner(self, make: Make) -> None:
+        prober = Prober(NoPcbEditorError(UNHANDLED))
+        w = make(prober).window
+
+        assert w.banner.isVisible()
+        assert w.banner.icon.icon is Icon.ERROR
+        assert w.banner.headline.text() == "KiCad's PCB editor isn't answering"
+        assert w.banner.body.text() == (
+            "Open the board in KiCad's PCB editor. If it's open, close every other "
+            "KiCad window, or open the board in PCB Editor started on its own, then "
+            "retry."
+        )
+        assert w.banner.details.isVisible()
+        assert w.banner.retry.isVisible()
+        assert not any(c.place.isEnabled() for c in w.cards.values())
+
+        prober.answer = Prober().answer
+        w.banner.retry.click()
+        settle()
+
+        assert not w.banner.isVisible()
 
     def test_busy_offers_try_again(self, make: Make) -> None:
         m = make()

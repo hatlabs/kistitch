@@ -58,6 +58,7 @@ from kistitch.panel.present import (
     BUSY,
     LOST,
     NO_BOARD,
+    NO_PCB_EDITOR,
     NO_VIAS,
     NOTHING_MEASURED,
     OVERLAY_LAYERS,
@@ -90,6 +91,7 @@ from kistitch.panel.probe import (
     BoardSwitchedError,
     GroundSource,
     NoBoardError,
+    NoPcbEditorError,
     Probe,
     board_id,
     connect,
@@ -138,6 +140,7 @@ class Connection(Enum):
     CONNECTED = "connected"
     NO_KICAD = "no KiCad"
     NO_BOARD = "no board"
+    NO_PCB_EDITOR = "no PCB editor"
 
 
 class Picker(Enum):
@@ -321,6 +324,12 @@ NO_BOARD_BANNER = Banner(
     "No board open",
     "Open a board in KiCad's PCB editor. If a board is open, close other "
     "KiCad windows.",
+)
+NO_PCB_EDITOR_BANNER = Banner(
+    "KiCad's PCB editor isn't answering",
+    "Open the board in KiCad's PCB editor. If it's open, close every other "
+    "KiCad window, or open the board in PCB Editor started on its own, then "
+    "retry.",
 )
 BUSY_BANNER = Banner(
     "KiCad is busy",
@@ -589,6 +598,8 @@ class Controller:
                 return NO_KICAD_BANNER
             case Connection.NO_BOARD:
                 return NO_BOARD_BANNER
+            case Connection.NO_PCB_EDITOR:
+                return NO_PCB_EDITOR_BANNER
             case _:
                 return None
 
@@ -1251,6 +1262,11 @@ class Controller:
                 reason = ""
                 if held is not None:
                     self._retry = held.action
+            case NoPcbEditorError():
+                self._connection = Connection.NO_PCB_EDITOR
+                self._busy = False
+                dropped = NO_PCB_EDITOR
+                reason = str(error)
             case NoBoardError():
                 self._connection = Connection.NO_BOARD
                 self._busy = False
@@ -1313,6 +1329,10 @@ class Controller:
                 self._retry = action
             case KiCadConnectionError():
                 self._connection = Connection.NO_KICAD
+                self._busy = False
+                self._explain(str(error))
+            case NoPcbEditorError():
+                self._connection = Connection.NO_PCB_EDITOR
                 self._busy = False
                 self._explain(str(error))
             case NoBoardError():

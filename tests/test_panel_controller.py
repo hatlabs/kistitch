@@ -13,6 +13,7 @@ from loguru import logger
 from panel_fakes import (
     BOARD,
     OUTER,
+    UNHANDLED,
     ZONES,
     Clock,
     FakeBoard,
@@ -24,6 +25,7 @@ from panel_fakes import (
     return_result,
     run_result,
     stitch_result,
+    unhandled,
 )
 
 from kistitch import clearvias, commit, drc, pourstitch
@@ -55,6 +57,7 @@ from kistitch.panel.probe import (
     BoardId,
     BoardSwitchedError,
     NoBoardError,
+    NoPcbEditorError,
     Probe,
 )
 from kistitch.plan import StitchClass
@@ -908,6 +911,31 @@ class TestConnection:
         assert p.controller.banner.headline == "No board open"
         assert "close other KiCad windows" in p.controller.banner.body
 
+    def test_no_pcb_editor_answering(self) -> None:
+        p = panel(probe=Prober(NoPcbEditorError(UNHANDLED)))
+
+        c = p.controller
+        assert c.connection is Connection.NO_PCB_EDITOR
+        assert c.banner == Banner(
+            "KiCad's PCB editor isn't answering",
+            "Open the board in KiCad's PCB editor. If it's open, close every other "
+            "KiCad window, or open the board in PCB Editor started on its own, then "
+            "retry.",
+        )
+        assert c.title == "kistitch"
+        assert c.idle_text == "Not connected"
+        assert not any(c.step_enabled(s) for s in Step)
+        assert not c.cleanup_enabled
+
+    def test_a_pcb_editor_answering_again_clears_its_banner(self) -> None:
+        p = panel(probe=Prober(NoPcbEditorError(UNHANDLED)))
+
+        probe_once(p, Probe(BOARD, nets_of(ZONES)))
+
+        assert p.controller.connection is Connection.CONNECTED
+        assert p.controller.banner is None
+        assert all(p.controller.step_enabled(s) for s in Step)
+
     def test_a_busy_probe_keeps_the_last_board_and_hints(self) -> None:
         p = panel()
         p.prober.answer = busy()
@@ -1023,6 +1051,23 @@ class TestConnection:
         assert c.outcome.headline == "Lost the connection to KiCad"
         assert c.connection is Connection.NO_KICAD
         assert c.activity is None
+
+    def test_an_action_while_reading_is_dropped_without_a_pcb_editor(
+        self,
+    ) -> None:
+        p = panel(POWER_PLACED)
+        c = p.controller
+        c.activate()
+        assert c.place(Step.POWER)
+        p.prober.answer = NoPcbEditorError(UNHANDLED)
+
+        p.finish()
+
+        assert p.runner.jobs == []
+        assert c.outcome is not None
+        assert c.outcome.headline == "PCB editor not answering — nothing changed"
+        assert c.connection is Connection.NO_PCB_EDITOR
+        assert not c.try_again_available
 
     def test_an_action_while_reading_kicad_busy_offers_try_again(self) -> None:
         p = panel(POWER_PLACED)
@@ -1725,6 +1770,14 @@ class TestRunJob:
 
         assert calls == []
 
+    def test_no_pcb_editor_answering_runs_nothing(self, calls) -> None:
+        kicad = FakeKiCad(FakeBoard(), unhandled())
+
+        with pytest.raises(NoPcbEditorError):
+            run_job(ClearJob(), BOARD.identity, PROGRESS, make=lambda: kicad)  # type: ignore[arg-type]
+
+        assert calls == []
+
     def test_pad_vias_place_with_refills_off(self, calls) -> None:
         options = PadviaOptions(nets=("+5V",))
 
@@ -1994,6 +2047,38 @@ class TestBannerDetails:
 
         assert not p.controller.banner_details_open
 
+    def test_no_pcb_editor_shows_kicads_text_closed(self) -> None:
+        p = panel(probe=Prober(NoPcbEditorError(UNHANDLED)))
+
+        assert reason(p) == UNHANDLED
+        assert not p.controller.banner_details_open
+
+    @pytest.mark.parametrize("opened", [True, False])
+    @pytest.mark.parametrize(
+        ("first", "then", "headline"),
+        [
+            (NoPcbEditorError(UNHANDLED), NoBoardError(NO_HANDLER), "No board open"),
+            (
+                NoBoardError(NO_HANDLER),
+                NoPcbEditorError(UNHANDLED),
+                "KiCad's PCB editor isn't answering",
+            ),
+        ],
+        ids=["to-no-board", "to-no-pcb-editor"],
+    )
+    def test_switching_with_no_board_keeps_the_open_state(
+        self, first: NoBoardError, then: NoBoardError, headline: str, opened: bool
+    ) -> None:
+        p = panel(probe=Prober(first))
+        p.controller.set_banner_details_open(opened)
+
+        probe_once(p, then)
+
+        assert p.controller.banner is not None
+        assert p.controller.banner.headline == headline
+        assert reason(p) == str(then)
+        assert p.controller.banner_details_open is opened
+
     def test_busy_shows_the_busy_banner_without_details(self) -> None:
         p = panel(probe=Prober(busy()))
 
@@ -2057,6 +2142,39 @@ class TestRunsSetTheBannersReason:
         assert c.outcome is not None
         assert c.outcome.headline == "No board open — nothing changed"
         assert c.details == "padvia: reading the board"
+
+    def test_a_run_finding_no_pcb_editor_sets_its_banner(self) -> None:
+        p = panel()
+        p.runner.log = ("padvia: reading the board",)
+
+        place(p, Step.PAD_VIAS, NoPcbEditorError(UNHANDLED))
+
+        c = p.controller
+        assert c.connection is Connection.NO_PCB_EDITOR
+        assert c.banner is not None
+        assert c.banner.headline == "KiCad's PCB editor isn't answering"
+        assert reason(p) == UNHANDLED
+        assert c.outcome is not None
+        assert c.outcome.headline == "PCB editor not answering — nothing changed"
+        assert not c.outcome.unexpected
+        assert c.details == "padvia: reading the board"
+
+    def test_kicads_unhandled_answer_to_a_run_reaches_the_banner(self) -> None:
+        kicad = FakeKiCad(FakeBoard(), unhandled())
+        p = panel()
+
+        place(
+            p,
+            Step.PAD_VIAS,
+            lambda job: run_job(job, BOARD.identity, PROGRESS, make=lambda: kicad),  # type: ignore[arg-type]
+        )
+
+        c = p.controller
+        assert c.banner is not None
+        assert c.banner.headline == "KiCad's PCB editor isn't answering"
+        assert reason(p) == UNHANDLED
+        assert c.outcome is not None
+        assert c.outcome.headline == "PCB editor not answering — nothing changed"
 
     def test_a_run_losing_kicad_seeds_it_with_kipys_message(self) -> None:
         p = panel()
