@@ -145,10 +145,10 @@ RETURN_HEATMAP = return_result(unserved=14)
 GROUND_HEATMAP = stitch_result((0.0,), distance=3.0)
 
 
-def test_controller_present_and_probe_import_no_qt() -> None:
+def test_controller_present_probe_and_logfile_import_no_qt() -> None:
     code = (
         "import sys, kistitch.panel.controller, kistitch.panel.present, "
-        "kistitch.panel.probe; "
+        "kistitch.panel.probe, kistitch.panel.logfile; "
         "print(sorted(m for m in sys.modules if m.startswith('PySide6')))"
     )
 

@@ -1,3 +1,5 @@
+import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -19,6 +21,17 @@ def log():
     sink = logger.add(lambda m: lines.append(str(m)), format="{message}")
     yield lines
     logger.remove(sink)
+
+
+@pytest.fixture
+def restore_logging(monkeypatch: pytest.MonkeyPatch):
+    """Put back the exception hooks and loguru's default sink that opening
+    the panel's log file replaces."""
+    monkeypatch.setattr(sys, "excepthook", sys.excepthook)
+    monkeypatch.setattr(threading, "excepthook", threading.excepthook)
+    yield
+    logger.remove()
+    logger.add(sys.stderr)
 
 
 @pytest.fixture
