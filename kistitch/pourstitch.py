@@ -380,15 +380,27 @@ class _Context:
 
 
 class _NetRun:
-    """Placement state for one net within one planner call."""
+    """Placement state for one net within one planner call.
+
+    Each layer's distance map and each placement step is a stop point of
+    `progress`: one net's run can take minutes on a large board."""
 
     def __init__(
-        self, ctx: _Context, net: str, blocked: BoolMap, plan: _PlanBuilder
+        self,
+        ctx: _Context,
+        net: str,
+        blocked: BoolMap,
+        plan: _PlanBuilder,
+        progress: Progress,
     ) -> None:
         self.ctx, self.net, self.blocked, self.out = ctx, net, blocked, plan
+        self.progress = progress
         self.sizes = via_sizes(ctx.snapshot, ctx.options, net)
         seeds = ctx.stitch_seeds(net)
-        self.dist = {L: ctx.geodesic(net, L, seeds[L]) for L in ctx.layers[net]}
+        self.dist: dict[str, FloatMap] = {}
+        for L in ctx.layers[net]:
+            progress.check()
+            self.dist[L] = ctx.geodesic(net, L, seeds[L])
 
     def add(self, px: Pixel, size: ViaSize) -> None:
         ctx = self.ctx
@@ -407,6 +419,7 @@ class _NetRun:
         pitch = ctx.options.pitch
         placed = 0
         for site in lattice_sites(ctx.snapshot.board_outline.bounds, pitch, offset):
+            self.progress.check()
             px = g.index(site)
             if not g.contains(px):
                 continue
@@ -453,6 +466,7 @@ class _NetRun:
         unfixable = {L: ctx.unstitchable[(self.net, L)].copy() for L in self.dist}
         placed = 0
         while (worst := self._worst(unfixable)) is not None:
+            self.progress.check()
             layer, px = worst
             reach = ctx.geodesic(self.net, layer, [px], limit=d) <= d
             choice = self._best_in(reach, layer)
@@ -510,7 +524,8 @@ class _PlanBuilder:
 class PourStitcher:
     """Planner for `run_placement`; caches the static rasters across rounds.
 
-    Each net planned is a stop point of `progress`."""
+    Each net planned, and each step within it, is a stop point of
+    `progress`."""
 
     def __init__(self, progress: Progress = NO_PROGRESS) -> None:
         self._ctx: _Context | None = None
@@ -535,7 +550,7 @@ class PourStitcher:
         out = _PlanBuilder([], [])
         for i, net in enumerate(ctx.nets):
             self._progress.enter(Stage.PLAN, (i + 1, len(ctx.nets)))
-            run = _NetRun(ctx, net, blocked, out)
+            run = _NetRun(ctx, net, blocked, out, self._progress)
             # Alternate nets sit half a pitch apart so their lattices interleave.
             n_lattice = run.lattice(offset=(i % 2) * options.pitch / 2)
             n_greedy = run.greedy()
@@ -546,14 +561,22 @@ class PourStitcher:
         return Plan(units=tuple(out.units), unfixable=tuple(out.unfixable))
 
     def coverage(
-        self, snapshot: Snapshot, options: Options, units: Sequence[PlannedUnit]
+        self,
+        snapshot: Snapshot,
+        options: Options,
+        units: Sequence[PlannedUnit],
+        progress: Progress = NO_PROGRESS,
     ) -> list[CoverageMap]:
-        """Distance maps with `units` added to the board's existing stitches."""
+        """Distance maps with `units` added to the board's existing stitches.
+
+        Each layer's map is a stop point of `progress`; past a commit the
+        caller passes one that never stops."""
         ctx = self.context(snapshot, options)
         maps = []
         for net in ctx.nets:
             seeds = ctx.stitch_seeds(net, units)
             for L in ctx.layers[net]:
+                progress.check()
                 dist = ctx.geodesic(net, L, seeds[L])
                 maps.append(
                     CoverageMap(
