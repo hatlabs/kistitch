@@ -164,6 +164,9 @@ class Board:
             e.layer = BL.BL_Edge_Cuts
         return edges + self.shapes
 
+    def get_footprints(self):
+        return []
+
     def get_reference_images(self):
         return self.images
 

@@ -28,7 +28,7 @@ from kistitch.snapshot import (
     NoBoardOutlineError,
     Snapshot,
     edge_paths_closed,
-    read_edge_paths,
+    read_board_edge_paths,
 )
 
 OptionsT = TypeVar("OptionsT")
@@ -145,7 +145,8 @@ def log_summary(
 
 def check_outline(board: kipy.board.Board) -> None:
     """Fail before any board change on a board without an outline."""
-    if not edge_paths_closed(read_edge_paths(board.get_shapes())):
+    paths = read_board_edge_paths(board.get_shapes(), board.get_footprints())
+    if not edge_paths_closed(paths):
         raise NoBoardOutlineError()
 
 

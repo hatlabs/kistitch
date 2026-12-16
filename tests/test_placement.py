@@ -57,6 +57,12 @@ def edge_cuts(corners):
     return segments
 
 
+def footprint(shapes):
+    f = kipy.board_types.FootprintInstance()
+    f.definition.items = list(shapes)
+    return f
+
+
 def net(name):
     n = kipy.board_types.Net()
     n.name = name
@@ -104,6 +110,7 @@ class RecordingBoard:
         self.texts = ["(kicad_pcb)"]
         self.edges = edge_cuts(SQUARE)
         self.shapes = []
+        self.footprints = []
         self.removed = []
         self.visible = [BL.BL_F_Cu, BL.BL_Edge_Cuts]
         self.enabled = [BL.BL_F_Cu, BL.BL_B_Cu, BL.BL_Edge_Cuts, commit.MARKER_LAYER]
@@ -124,6 +131,9 @@ class RecordingBoard:
 
     def get_shapes(self):
         return [*self.edges, *self.shapes]
+
+    def get_footprints(self):
+        return self.footprints
 
     def remove_items(self, items):
         self.calls.append("remove_items")
@@ -246,6 +256,43 @@ def test_open_outline_around_a_closed_cutout_fails_before_any_board_change(
         )
 
     assert board_changes(board) == []
+
+
+def test_outline_drawn_inside_a_footprint_passes_the_outline_check():
+    board = RecordingBoard()
+    board.edges = []
+    board.footprints = [footprint(edge_cuts(SQUARE))]
+
+    placement.check_outline(board)
+
+
+def test_outline_split_between_board_and_footprint_passes_the_outline_check():
+    board = RecordingBoard()
+    board.edges = edge_cuts(SQUARE[:3])
+    board.footprints = [footprint(edge_cuts(SQUARE[2:]))]
+
+    placement.check_outline(board)
+
+
+def test_board_without_edge_cuts_anywhere_fails_the_outline_check():
+    board = RecordingBoard()
+    board.edges = []
+    silk = edge_cuts(SQUARE)
+    for s in silk:
+        s.layer = BL.BL_F_SilkS
+    board.footprints = [footprint(silk)]
+
+    with pytest.raises(NoBoardOutlineError):
+        placement.check_outline(board)
+
+
+def test_open_footprint_edge_line_fails_the_outline_check():
+    # KiCad, too, reports a stray Edge.Cuts line as a malformed outline.
+    board = RecordingBoard()
+    board.footprints = [footprint(edge_cuts([(5, 5), (10, 5)]))]
+
+    with pytest.raises(NoBoardOutlineError):
+        placement.check_outline(board)
 
 
 def test_unsaved_board_fails_before_any_board_change(tmp_path):

@@ -80,6 +80,9 @@ class Board:
             e.layer = BL.BL_Edge_Cuts
         return edges + self.shapes
 
+    def get_footprints(self):
+        return []
+
     def refill_zones(self, block=True, max_poll_seconds=0):
         self.calls.append("refill_zones")
 
