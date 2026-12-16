@@ -22,6 +22,8 @@ from kistitch.pourstitch import (
     Options,
     OtherClassNetsError,
     PourStitcher,
+    _Context,
+    _NetRun,
     by_net,
     lattice_sites,
     summarise,
@@ -685,3 +687,54 @@ def test_planning_checks_for_a_stop_at_each_via_without_changing_the_plan():
     assert plan.units
     assert plan == PourStitcher()(snap, options(), [])
     assert len(checks) > len(plan.units)
+
+
+def test_planning_stops_between_a_nets_layer_maps(monkeypatch):
+    maps = []
+    geodesic = _Context.geodesic
+
+    def spy(self, net, layer, starts, limit=None):
+        if limit is None:
+            maps.append(layer)
+        return geodesic(self, net, layer, starts, limit)
+
+    monkeypatch.setattr(_Context, "geodesic", spy)
+    progress = Progress(stop=lambda: bool(maps))
+
+    with pytest.raises(Cancelled):
+        PourStitcher(progress)(pour_snapshot(box(0, 0, 10, 10)), options(), [])
+    assert maps == [TWO_LAYERS[0]]
+
+
+def test_planning_stops_between_lattice_sites(monkeypatch):
+    added = []
+    add = _NetRun.add
+
+    def spy(self, px, size):
+        added.append(px)
+        add(self, px, size)
+
+    monkeypatch.setattr(_NetRun, "add", spy)
+    progress = Progress(stop=lambda: bool(added))
+
+    with pytest.raises(Cancelled):
+        PourStitcher(progress)(pour_snapshot(box(0, 0, 10, 10)), options(), [])
+    assert len(added) == 1
+
+
+def test_planning_stops_between_gap_vias(monkeypatch):
+    gaps = []
+    worst = _NetRun._worst
+
+    def spy(self, unfixable):
+        found = worst(self, unfixable)
+        if found is not None:
+            gaps.append(found)
+        return found
+
+    monkeypatch.setattr(_NetRun, "_worst", spy)
+    progress = Progress(stop=lambda: bool(gaps))
+
+    with pytest.raises(Cancelled):
+        PourStitcher(progress)(pour_snapshot(box(0, 0, 10, 10)), options(), [])
+    assert len(gaps) == 1
