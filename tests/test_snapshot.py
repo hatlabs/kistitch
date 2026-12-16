@@ -1,3 +1,4 @@
+import itertools
 import math
 from typing import cast
 
@@ -317,12 +318,47 @@ def kipy_via(via_id, net, x, y, locked=False):
     return v
 
 
-def kipy_footprint(fp_id, override=None):
+def kipy_footprint(fp_id, override=None, shapes=()):
     f = kbt.FootprintInstance()
     f.proto.id.value = fp_id
     if override is not None:
         f.proto.overrides.copper_clearance.value_nm = nm(override)
+    f.definition.items = list(shapes)
     return f
+
+
+def kipy_segment(a, b, layer=BL.BL_Edge_Cuts):
+    seg = kbt.BoardSegment()
+    seg.layer = layer
+    seg.start = Vector2.from_xy(nm(a[0]), nm(a[1]))
+    seg.end = Vector2.from_xy(nm(b[0]), nm(b[1]))
+    return seg
+
+
+def kipy_arc(start, mid, end, layer=BL.BL_Edge_Cuts):
+    arc = kbt.BoardArc()
+    arc.layer = layer
+    arc.start = Vector2.from_xy(nm(start[0]), nm(start[1]))
+    arc.mid = Vector2.from_xy(nm(mid[0]), nm(mid[1]))
+    arc.end = Vector2.from_xy(nm(end[0]), nm(end[1]))
+    return arc
+
+
+def kipy_polyline(points, layer=BL.BL_Edge_Cuts):
+    return [kipy_segment(a, b, layer) for a, b in itertools.pairwise(points)]
+
+
+def stadium_shapes():
+    """A 10 x 4 stadium outline drawn as two segments and two arcs."""
+    return [
+        kipy_segment((2, 0), (8, 0)),
+        kipy_arc((8, 0), (10, 2), (8, 4)),
+        kipy_segment((8, 4), (2, 4)),
+        kipy_arc((2, 4), (0, 2), (2, 0)),
+    ]
+
+
+STADIUM_AREA = 6 * 4 + math.pi * 2**2
 
 
 def kipy_zone(outline, layers, net=None, rule_area=False, keepout_vias=False):
@@ -364,8 +400,10 @@ class FakeBoard:
         drops_pads=False,
         layer_names=None,
         vias=(),
+        shapes=(),
     ):
         self.pads = list(pads)
+        self.shapes = list(shapes)
         self.vias = list(vias)
         self.zones = list(zones)
         self.footprints = list(footprints)
@@ -409,7 +447,7 @@ class FakeBoard:
         return self.footprints
 
     def get_shapes(self):
-        return []
+        return self.shapes
 
     def get_netclass_for_nets(self, nets):
         return self.netclasses
@@ -460,6 +498,40 @@ def test_rule_area_keeps_its_via_keepout_and_has_no_fills():
     assert rule.outline.area == pytest.approx(25)
     assert copper.net == "GND" and not copper.keepout_vias
     assert sorted(copper.fills) == ["B.Cu", "F.Cu"]
+
+
+def test_outline_drawn_inside_a_footprint_is_the_board_outline():
+    board = FakeBoard(footprints=[kipy_footprint("U1", shapes=stadium_shapes())])
+
+    outline = read(board).board_outline
+
+    assert outline.area == pytest.approx(STADIUM_AREA, rel=1e-3)
+    assert outline.bounds == pytest.approx((0, 0, 10, 4))
+
+
+def test_outline_split_between_board_and_footprint_closes():
+    corners = [(0, 0), (20, 0), (20, 10), (0, 10), (0, 0)]
+    board = FakeBoard(
+        shapes=kipy_polyline(corners[:3]),
+        footprints=[kipy_footprint("U1", shapes=kipy_polyline(corners[2:]))],
+    )
+
+    snap = read(board)
+
+    assert edge_paths_closed(snap.edge_paths)
+    assert snap.board_outline.area == pytest.approx(200)
+
+
+def test_footprint_shapes_on_other_layers_are_not_outline():
+    silk = kipy_polyline(
+        [(-5, -5), (30, -5), (30, 30), (-5, 30), (-5, -5)], layer=BL.BL_F_SilkS
+    )
+    board = FakeBoard(
+        shapes=kipy_polyline([(0, 0), (20, 0), (20, 10), (0, 10), (0, 0)]),
+        footprints=[kipy_footprint("U1", shapes=silk)],
+    )
+
+    assert read(board).board_outline.area == pytest.approx(200)
 
 
 def test_via_lock_is_read_from_the_board():

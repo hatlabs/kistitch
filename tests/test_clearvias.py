@@ -123,6 +123,9 @@ class ViaBoard:
     def get_shapes(self):
         return self.shapes
 
+    def get_footprints(self):
+        return []
+
     def get_vias(self):
         return self.vias
 

@@ -11,6 +11,7 @@ import math
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property, reduce
+from itertools import chain
 
 import kipy.board
 import kipy.board_types
@@ -237,6 +238,7 @@ class Snapshot:
             if L in layer_ids
         )
         kipy_pads = board.get_pads()
+        kipy_footprints = board.get_footprints()
         nets = board.get_nets()
         snap = cls(
             copper_layers=copper_layers,
@@ -248,8 +250,8 @@ class Snapshot:
                 for z in board.get_zones()
                 if z.type in (ZoneType.ZT_COPPER, ZoneType.ZT_RULE_AREA)
             ],
-            footprints=[_read_footprint(f) for f in board.get_footprints()],
-            edge_paths=read_edge_paths(board.get_shapes()),
+            footprints=[_read_footprint(f) for f in kipy_footprints],
+            edge_paths=read_board_edge_paths(board.get_shapes(), kipy_footprints),
             via_sizes=_read_via_sizes(board, nets),
             layer_names={L: _layer_name(board, L, layer_ids[L]) for L in copper_layers},
         )
@@ -523,6 +525,20 @@ def read_edge_paths(
         if canonical_name(s.layer) == EDGE_CUTS
         for path in _edge_paths(s)
     ]
+
+
+def read_board_edge_paths(
+    shapes: Iterable[kipy.board_types.BoardShape],
+    footprints: Iterable[kipy.board_types.FootprintInstance],
+) -> list[list[Point2]]:
+    """The board's Edge.Cuts paths: those among the board-level `shapes` and
+    those drawn inside `footprints`, as KiCad builds the outline from both.
+
+    KiCad reports footprint graphics in board coordinates.
+    """
+    return read_edge_paths(
+        chain(shapes, (s for f in footprints for s in f.definition.shapes))
+    )
 
 
 def _edge_paths(shape: kipy.board_types.BoardShape) -> list[list[Point2]]:
