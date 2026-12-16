@@ -3,7 +3,14 @@ from types import MappingProxyType
 import pytest
 from kipy.errors import ApiError
 from kipy.errors import ConnectionError as KiCadConnectionError
-from panel_fakes import busy, return_result, run_result, stitch_result
+from panel_fakes import (
+    UNHANDLED,
+    busy,
+    return_result,
+    run_result,
+    stitch_result,
+    unhandled,
+)
 
 from kistitch import drc
 from kistitch.clear_command import Cleared
@@ -32,7 +39,7 @@ from kistitch.panel.present import (
     removed_outcome,
     source,
 )
-from kistitch.panel.probe import BoardSwitchedError, NoBoardError
+from kistitch.panel.probe import BoardSwitchedError, NoBoardError, NoPcbEditorError
 from kistitch.placement import BoardChangedError, SplitError
 from kistitch.pourstitch import OtherClassNetsError
 from kistitch.returnvia import NoGroundNetsError
@@ -472,6 +479,26 @@ class TestFailure:
                 "running again."
             ),
         )
+
+    @pytest.mark.parametrize("kind", [Kind.PLACE, Kind.HEATMAP, Kind.REMOVE])
+    def test_no_pcb_editor(self, kind: Kind) -> None:
+        o = failure(NoPcbEditorError(UNHANDLED), Step.POWER, kind)
+
+        assert (o.icon, o.headline, o.body) == (
+            Icon.ERROR,
+            "PCB editor not answering — nothing changed",
+            (
+                "Open the board in KiCad's PCB editor. If it's open, close every "
+                "other KiCad window, or open the board in PCB Editor started on its "
+                "own, then try again."
+            ),
+        )
+        assert not o.unexpected
+
+    def test_no_handler_for_a_later_call_is_not_no_pcb_editor(self) -> None:
+        o = failure(unhandled(), Step.POWER, Kind.PLACE)
+
+        assert o.headline == "Power stitching failed — KiCad refused the change"
 
     def test_unexpected_error_opens_details_with_the_traceback(self) -> None:
         try:

@@ -551,6 +551,11 @@ def kicad_busy(e: Exception) -> bool:
     return isinstance(e, ApiError) and e.code == ApiStatusCode.AS_BUSY
 
 
+def kicad_unhandled(e: Exception) -> bool:
+    """True when the KiCad that answered has no handler for the call."""
+    return isinstance(e, ApiError) and e.code == ApiStatusCode.AS_UNHANDLED
+
+
 def _layer_name(
     board: kipy.board.Board, canonical: str, layer_id: BoardLayer.ValueType
 ) -> str:

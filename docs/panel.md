@@ -32,7 +32,7 @@ Each Heatmap, like each Place, removes every shape on User.Eco2, hand-drawn ones
 - **Clear markers and heatmaps** runs `clear`. Hand-drawn shapes on User.Eco2 go too.
 - **Remove vias…** counts the stitching vias on the nets chosen under **Stitching vias on**, asks with the count per net, then removes them as `clear --vias` does (see [Clearing](clearing.md) for which vias that removes).
 
-The activity area at the bottom shows what is running, with **Cancel** (or Esc), and then how it ended. **Details** shows the action's log, which names where DRC dropped a via and where a via was forced, with **Copy**.
+The activity area at the bottom shows what is running, with **Cancel** (or Esc), and then how it ended. **Details** shows the action's log, which names where DRC dropped a via and where a via was forced, with **Copy** and **Open log folder** (see [The log file](#the-log-file)).
 
 ## Step options
 
@@ -59,3 +59,28 @@ Cancel stops an action before its commit. From the commit on, the action runs to
 A failed or cancelled action, or one that KiCad was too busy for, leaves the status lines as they were. When KiCad was busy, close the open tool or dialog in the PCB editor and press **Try again**.
 
 The panel reads the board when its window comes to the front and on **Retry**. When KiCad shows another board, the status lines and the ground net choice are cleared.
+
+## When the panel can't read the board
+
+A banner at the top says why, and the steps wait until it goes. **Retry** reads the board again, as bringing the window to the front does.
+
+- **Cannot reach KiCad**: no KiCad answers on the API socket. Start KiCad 10 with the API enabled and open a board in the PCB editor. The banner also shows after an unexpected error in the panel, and when the connection dropped during a commit, so it is not known whether the change landed.
+- **No board open**: KiCad answered, but its PCB editor has no board. Open one, or close other KiCad windows.
+- **KiCad's PCB editor isn't answering**: the KiCad that answered has no PCB editor behind it. Open the board in the PCB editor; if it's open, close every other KiCad window, or open the board in PCB Editor started on its own. See [Before the first run](../README.md#before-the-first-run) for the two known causes.
+- **KiCad is busy**: a dialog or tool in the PCB editor is open. Close it and press Retry.
+
+Under every banner but the busy one, **Why** shows KiCad's error text, or, for an unexpected error, the exception and its traceback, followed by the kistitch, kipy and OS versions. Why opens by itself for an unexpected error. **Copy** copies the text, and **Open log folder** opens the log's folder.
+
+## The log file
+
+Each panel writes a log file from the moment it opens until it closes: the kistitch, Python, kipy, PySide6 and OS versions, how the panel found KiCad's socket, whether an API token was set (never its value), KiCad's version, each action's log, and any error with its traceback. A press of the toolbar button that only brings an open panel forward writes none. The files are named `kistitch-panel-<date>-<time>-<process id>.log`, and the panel keeps the ten newest and the file of any other panel still open.
+
+**Open log folder**, beside Copy under both Why and Details, opens the folder holding the file. Its tooltip names the current panel's file. The folder is:
+
+- macOS: `~/Library/Application Support/kistitch/logs`
+- Windows: `C:\Users\<user>\AppData\Local\kistitch\logs`
+- Linux: `~/.local/share/kistitch/logs`
+
+When the panel can't write the file, it runs without one, and Open log folder is absent. Started from a terminal, it says why there.
+
+Read the file before attaching it to a public issue. The home folder shows as `~`, but the file holds board, project and net names, and paths outside the home folder.

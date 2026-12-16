@@ -31,13 +31,16 @@ work itself goes to `spawn`, which runs it on a new worker thread, a
 daemon one for a probe.
 """
 
+import importlib.metadata
 import math
+import platform
 import threading
+import traceback
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum
-from functools import partial
+from functools import cache, partial
 from typing import Literal, Protocol
 
 import kipy
@@ -55,6 +58,7 @@ from kistitch.panel.present import (
     BUSY,
     LOST,
     NO_BOARD,
+    NO_PCB_EDITOR,
     NO_VIAS,
     NOTHING_MEASURED,
     OVERLAY_LAYERS,
@@ -87,11 +91,13 @@ from kistitch.panel.probe import (
     BoardSwitchedError,
     GroundSource,
     NoBoardError,
+    NoPcbEditorError,
     Probe,
     board_id,
     connect,
     open_board,
 )
+from kistitch.panel.redact import redact_home
 from kistitch.placement import RunResult, RunSettings, run_placement
 from kistitch.plan import (
     POURSTITCH_FALLBACK_VIA,
@@ -134,6 +140,7 @@ class Connection(Enum):
     CONNECTED = "connected"
     NO_KICAD = "no KiCad"
     NO_BOARD = "no board"
+    NO_PCB_EDITOR = "no PCB editor"
 
 
 class Picker(Enum):
@@ -318,10 +325,28 @@ NO_BOARD_BANNER = Banner(
     "Open a board in KiCad's PCB editor. If a board is open, close other "
     "KiCad windows.",
 )
+NO_PCB_EDITOR_BANNER = Banner(
+    "KiCad's PCB editor isn't answering",
+    "Open the board in KiCad's PCB editor. If it's open, close every other "
+    "KiCad window, or open the board in PCB Editor started on its own, then "
+    "retry.",
+)
 BUSY_BANNER = Banner(
     "KiCad is busy",
     "Close any dialog or tool in KiCad's PCB editor, then retry.",
 )
+LOST_REASON = (
+    "The connection to KiCad dropped during the commit, so it is not known "
+    "whether the change landed."
+)
+
+
+@cache
+def versions() -> str:
+    """The versions a report needs, for the end of the banner's Details."""
+    ours = importlib.metadata.version("kistitch")
+    kipy_version = importlib.metadata.version("kicad-python")
+    return f"kistitch {ours} · kipy {kipy_version} · {platform.platform()}"
 
 
 @dataclass(frozen=True)
@@ -541,6 +566,10 @@ class Controller:
         self._retry: _Action | None = None
         self._log: list[str] = []
         self._details_open = False
+        self._reason = ""
+        """Why the banner shows, for its Details; empty without a banner
+        and for the busy one."""
+        self._banner_details_open = False
         self._closing = False
         self._closed = False
 
@@ -569,8 +598,22 @@ class Controller:
                 return NO_KICAD_BANNER
             case Connection.NO_BOARD:
                 return NO_BOARD_BANNER
+            case Connection.NO_PCB_EDITOR:
+                return NO_PCB_EDITOR_BANNER
             case _:
                 return None
+
+    @property
+    def banner_details(self) -> str:
+        """Why the banner shows, then the versions; empty when there is
+        no reason."""
+        if not self._reason:
+            return ""
+        return redact_home(f"{self._reason}\n\n{versions()}")
+
+    @property
+    def banner_details_open(self) -> bool:
+        return self._banner_details_open
 
     @property
     def busy_hint(self) -> str:
@@ -771,7 +814,7 @@ class Controller:
         outcome = self._outcome
         if outcome is not None and outcome.detail:
             text = f"{text}\n\n{outcome.detail}" if text else outcome.detail
-        return text
+        return redact_home(text)
 
     @property
     def details_open(self) -> bool:
@@ -941,6 +984,10 @@ class Controller:
 
     def set_details_open(self, is_open: bool) -> None:
         self._details_open = is_open
+        self._notify()
+
+    def set_banner_details_open(self, is_open: bool) -> None:
+        self._banner_details_open = is_open
         self._notify()
 
     def place(self, step: Step) -> bool:
@@ -1147,6 +1194,7 @@ class Controller:
         self._nets = probe.nets
         self._connection = Connection.CONNECTED
         self._busy = False
+        self._explain("")
         self._rederive()
         held, self._held = self._held, None
         if held is not None:
@@ -1206,25 +1254,39 @@ class Controller:
             self._set_aside()
             return
         held, self._held = self._held, None
+        unexpected = False
         match error:
             case ApiError() if kicad_busy(error):
                 self._busy = True
                 dropped = BUSY
+                reason = ""
                 if held is not None:
                     self._retry = held.action
+            case NoPcbEditorError():
+                self._connection = Connection.NO_PCB_EDITOR
+                self._busy = False
+                dropped = NO_PCB_EDITOR
+                reason = str(error)
             case NoBoardError():
                 self._connection = Connection.NO_BOARD
                 self._busy = False
                 dropped = NO_BOARD
+                reason = str(error)
             case KiCadConnectionError():
                 self._connection = Connection.NO_KICAD
                 self._busy = False
                 dropped = LOST
+                reason = str(error)
             case _:
                 logger.opt(exception=error).error("The panel's probe failed")
                 self._connection = Connection.NO_KICAD
                 self._busy = False
                 dropped = LOST
+                line = "".join(traceback.format_exception_only(error)).strip()
+                trace = "".join(traceback.format_exception(error)).strip()
+                reason = f"{line}\n\n{trace}"
+                unexpected = True
+        self._explain(reason, unexpected=unexpected)
         if held is not None:
             self._show(dropped)
         self._notify()
@@ -1268,9 +1330,15 @@ class Controller:
             case KiCadConnectionError():
                 self._connection = Connection.NO_KICAD
                 self._busy = False
+                self._explain(str(error))
+            case NoPcbEditorError():
+                self._connection = Connection.NO_PCB_EDITOR
+                self._busy = False
+                self._explain(str(error))
             case NoBoardError():
                 self._connection = Connection.NO_BOARD
                 self._busy = False
+                self._explain(str(error))
             case BoardSwitchedError():
                 self.activate()
 
@@ -1278,6 +1346,21 @@ class Controller:
         self._show(LOST)
         self._connection = Connection.NO_KICAD
         self._busy = False
+        self._explain(LOST_REASON)
+
+    def _explain(self, reason: str, *, unexpected: bool = False) -> None:
+        """Keep `reason` for the banner's Details, set after the banner is.
+        The open state is the user's while a banner shows: a new unexpected
+        reason opens it, and the banner going closes it for the next."""
+        if self.banner is None:
+            self._reason = ""
+            self._banner_details_open = False
+            return
+        if reason == self._reason:
+            return
+        self._reason = reason
+        if unexpected:
+            self._banner_details_open = True
 
     def _show(self, outcome: Outcome) -> None:
         self._outcome = outcome

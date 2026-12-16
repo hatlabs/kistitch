@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 import kipy.board_types as kbt
 from kipy.board_types import Net
 from kipy.errors import ApiError
+from kipy.kicad import KiCadVersion
 from kipy.proto.common.envelope_pb2 import ApiStatusCode
 from kipy.proto.common.types.base_types_pb2 import DocumentSpecifier
 from loguru import logger
@@ -25,11 +26,24 @@ from kistitch.returnvia_command import ReturnResult
 from kistitch.snapshot import Snapshot, ViaSize, Zone
 
 BOARD_FILE = "main.kicad_pcb"
+KICAD_VERSION = "10.0.1"
 PROJECT = "/work/main"
 
 
 def busy() -> ApiError:
     return ApiError("busy", code=ApiStatusCode.AS_BUSY)
+
+
+UNHANDLED = (
+    "KiCad returned error: no handler available for request of type "
+    "kiapi.common.commands.GetOpenDocuments"
+)
+
+
+def unhandled() -> ApiError:
+    """What KiCad answers the board request with when no PCB editor
+    handles it."""
+    return ApiError(UNHANDLED, code=ApiStatusCode.AS_UNHANDLED)
 
 
 @dataclass
@@ -66,8 +80,17 @@ class FakeBoard:
 class FakeKiCad:
     board: FakeBoard | None
     error: Exception | None = None
+    version: str = KICAD_VERSION
+    version_error: Exception | None = None
+    board_calls: int = 0
+
+    def get_version(self) -> KiCadVersion:
+        if self.version_error is not None:
+            raise self.version_error
+        return KiCadVersion.from_git_describe(self.version)
 
     def get_board(self) -> FakeBoard:
+        self.board_calls += 1
         if self.error is not None:
             raise self.error
         if self.board is None:

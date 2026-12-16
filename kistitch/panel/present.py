@@ -22,7 +22,7 @@ from kistitch.commit import (
     UnknownNetsError,
 )
 from kistitch.overlay import DEFAULT_OVERLAY_LAYERS, OverlayLayersError
-from kistitch.panel.probe import BoardSwitchedError, NoBoardError
+from kistitch.panel.probe import BoardSwitchedError, NoBoardError, NoPcbEditorError
 from kistitch.placement import BoardChangedError, RunResult, SplitError
 from kistitch.pourstitch import OtherClassNetsError
 from kistitch.pourstitch_command import StitchResult
@@ -357,6 +357,12 @@ NO_BOARD = Outcome(
     "No board open — nothing changed",
     "Open a board in KiCad's PCB editor, then try again.",
 )
+NO_PCB_EDITOR = Outcome(
+    Icon.ERROR,
+    "PCB editor not answering — nothing changed",
+    "Open the board in KiCad's PCB editor. If it's open, close every other KiCad "
+    "window, or open the board in PCB Editor started on its own, then try again.",
+)
 
 _CLEAN_UP_LABELS = {
     Kind.COUNT: "Remove vias",
@@ -384,6 +390,8 @@ def failure(error: BaseException, step: Step | None, kind: Kind) -> Outcome:
             return BUSY
         case KiCadConnectionError():
             return LOST
+        case NoPcbEditorError():
+            return NO_PCB_EDITOR
         case NoBoardError():
             return NO_BOARD
         case BoardSwitchedError():

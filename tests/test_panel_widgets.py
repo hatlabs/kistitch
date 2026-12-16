@@ -2,9 +2,11 @@
 extra."""
 
 import os
+import re
 import threading
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -16,10 +18,12 @@ if TYPE_CHECKING:
 pytest.importorskip("PySide6.QtWidgets", exc_type=ModuleNotFoundError)
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
+import PySide6
 from kipy.errors import ConnectionError as KiCadConnectionError
 from loguru import logger
 from panel_fakes import (
     BOARD,
+    UNHANDLED,
     Clock,
     Prober,
     Runner,
@@ -32,8 +36,10 @@ from PySide6.QtCore import QCoreApplication, QPoint, QPointF, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QPalette, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
+    QAbstractButton,
     QApplication,
     QCheckBox,
+    QLabel,
     QMessageBox,
     QPushButton,
     QToolButton,
@@ -52,7 +58,9 @@ from kistitch.panel.controller import (
     ReturnJob,
     StitchJob,
 )
+from kistitch.panel.instance import Claim
 from kistitch.panel.present import Icon, Step, View
+from kistitch.panel.probe import NoBoardError, NoPcbEditorError
 from kistitch.panel.widgets import ERROR_DARK, NetDropDown
 from kistitch.panel.window import (
     CLOSE_QUESTION,
@@ -63,6 +71,7 @@ from kistitch.panel.window import (
     WIDTH,
     PanelWindow,
     Poster,
+    start_log,
 )
 from kistitch.pourstitch import StitchClass
 from kistitch.progress import Stage
@@ -136,6 +145,8 @@ class Made:
     runner: Runner
     clock: Clock
     held: Held
+    opened: list[Path]
+    """The folders Open log folder asked to open."""
 
 
 Make = Callable[..., Made]
@@ -148,16 +159,25 @@ def make(app: QApplication) -> Iterator[Make]:
     def build(
         prober: Prober | None = None,
         spawn: Callable[..., None] | None = None,
+        log_path: Path | None = None,
     ) -> Made:
         runner = Runner(stages=())
         clock = Clock()
         held = Held()
-        w = PanelWindow(prober or Prober(), runner, spawn=spawn or held, clock=clock)
+        opened: list[Path] = []
+        w = PanelWindow(
+            prober or Prober(),
+            runner,
+            spawn=spawn or held,
+            clock=clock,
+            log_path=log_path,
+            open_folder=opened.append,
+        )
         made.append(w)
         w.show()
         w.controller.activate()
         settle()
-        return Made(w, runner, clock, held)
+        return Made(w, runner, clock, held, opened)
 
     yield build
     for w in made:
@@ -832,6 +852,28 @@ class TestConnection:
         assert w.banner.retry.isVisible()
         assert not any(c.place.isEnabled() for c in w.cards.values())
 
+    def test_no_pcb_editor_shows_its_banner(self, make: Make) -> None:
+        prober = Prober(NoPcbEditorError(UNHANDLED))
+        w = make(prober).window
+
+        assert w.banner.isVisible()
+        assert w.banner.icon.icon is Icon.ERROR
+        assert w.banner.headline.text() == "KiCad's PCB editor isn't answering"
+        assert w.banner.body.text() == (
+            "Open the board in KiCad's PCB editor. If it's open, close every other "
+            "KiCad window, or open the board in PCB Editor started on its own, then "
+            "retry."
+        )
+        assert w.banner.details.isVisible()
+        assert w.banner.retry.isVisible()
+        assert not any(c.place.isEnabled() for c in w.cards.values())
+
+        prober.answer = Prober().answer
+        w.banner.retry.click()
+        settle()
+
+        assert not w.banner.isVisible()
+
     def test_busy_offers_try_again(self, make: Make) -> None:
         m = make()
         m.runner.outcome = busy()
@@ -858,17 +900,147 @@ class TestDetails:
         m.runner.outcome = return_result(placement=run_result(placed=61))
         m.window.cards[Step.RETURN].place.click()
         m.held.finish()
-        activity = m.window.activity
-        assert activity.details.isVisible()
-        assert not activity.log_box.isVisible()
+        details = m.window.activity.details
+        assert details.isVisible()
+        assert not details.box.isVisible()
 
-        activity.details.click()
+        details.disclosure.click()
         m.window.cards[Step.RETURN].place.click()
         m.held.finish()
 
-        assert activity.log_box.isVisible()
-        activity.copy.click()
+        assert details.box.isVisible()
+        details.copy.click()
         assert QGuiApplication.clipboard().text() == "returnvia: 61 vias planned"
+
+    def test_the_runs_box_keeps_its_labels(self, make: Make) -> None:
+        details = make().window.activity.details
+
+        assert details.disclosure.text() == "D&etails"
+        assert details.copy.text() == "Cop&y"
+
+
+NO_HANDLER = "KiCad returned error: no handler"
+
+
+def mnemonics(w: QWidget) -> list[str]:
+    """The mnemonic letters of the visible buttons and labels in `w`."""
+    texts = [b.text() for b in w.findChildren(QAbstractButton) if b.isVisible()]
+    texts += [
+        label.text()
+        for label in w.findChildren(QLabel)
+        if label.isVisible() and label.buddy() is not None
+    ]
+    return [
+        m.lower() for t in texts for m in re.findall(r"&([^&])", t.replace("&&", ""))
+    ]
+
+
+class TestBannerDetails:
+    def test_a_failed_probe_shows_why_and_copies_it(self, make: Make) -> None:
+        w = make(Prober(NoBoardError(NO_HANDLER))).window
+        details = w.banner.details
+        assert details.isVisible()
+        assert details.disclosure.text() == "Why"
+        assert not details.box.isVisible()
+        assert not w.activity.details.isVisible()
+
+        details.disclosure.click()
+
+        assert details.box.isVisible()
+        assert w.controller.banner_details_open
+        assert details.text.toPlainText() == w.controller.banner_details
+        assert details.text.toPlainText().startswith(NO_HANDLER)
+        details.copy.click()
+        assert QGuiApplication.clipboard().text() == w.controller.banner_details
+
+    def test_an_unexpected_probe_error_opens_by_itself(self, make: Make) -> None:
+        w = make(Prober(RuntimeError("boom"))).window
+
+        assert w.banner.details.box.isVisible()
+        assert w.banner.details.text.toPlainText().startswith("RuntimeError: boom")
+
+    def test_the_busy_banner_has_none(self, make: Make) -> None:
+        w = make(Prober(busy())).window
+
+        assert w.banner.isVisible()
+        assert not w.banner.details.isVisible()
+
+    def test_a_successful_retry_hides_it_with_the_banner(self, make: Make) -> None:
+        prober = Prober(NoBoardError(NO_HANDLER))
+        w = make(prober).window
+        w.banner.details.disclosure.click()
+        prober.answer = Prober().answer
+
+        w.banner.retry.click()
+        settle()
+
+        assert not w.banner.isVisible()
+        assert not w.controller.banner_details_open
+
+    def test_both_boxes_share_no_mnemonic_and_name_their_box(self, make: Make) -> None:
+        w = both_boxes_open(make(log_path=LOG))
+        assert w.banner.details.log.isVisible()
+        assert w.activity.details.log.isVisible()
+
+        letters = mnemonics(w)
+        assert len(letters) == len(set(letters)), letters
+        assert "&" not in w.banner.details.disclosure.text()
+        assert "&" not in w.banner.details.copy.text()
+        assert "&" not in w.banner.details.log.text()
+        names = [
+            control.accessibleName()
+            for box in (w.banner.details, w.activity.details)
+            for control in (box.disclosure, box.text, box.copy, box.log)
+        ]
+        assert all(names)
+        assert len(set(names)) == len(names)
+
+
+LOG = Path("/var/log/kistitch/kistitch-panel-20261213-101500-4242.log")
+
+
+def both_boxes_open(m: Made) -> PanelWindow:
+    """`m`'s window after a run that failed with no board, with the
+    banner's and the run's Details open."""
+    m.runner.log = ("padvia: reading the board",)
+    m.runner.outcome = NoBoardError(NO_HANDLER)
+    m.window.cards[Step.PAD_VIAS].place.click()
+    m.held.finish()
+    w = m.window
+    w.banner.details.disclosure.click()
+    w.activity.details.disclosure.click()
+    assert w.banner.details.box.isVisible()
+    assert w.activity.details.box.isVisible()
+    return w
+
+
+class TestOpenLogFolder:
+    @pytest.mark.parametrize("box", ["banner", "activity"])
+    def test_opens_the_logs_folder_and_names_the_file(
+        self, make: Make, box: str
+    ) -> None:
+        m = make(log_path=LOG)
+        w = both_boxes_open(m)
+        details = getattr(w, box).details
+
+        details.log.click()
+
+        assert m.opened == [LOG.parent]
+        assert LOG.name in details.log.toolTip()
+
+    def test_hidden_in_both_boxes_without_a_log_file(self, make: Make) -> None:
+        w = both_boxes_open(make())
+
+        assert not w.banner.details.log.isVisible()
+        assert not w.activity.details.log.isVisible()
+
+    def test_the_runs_button_has_a_mnemonic_and_the_banners_none(
+        self, make: Make
+    ) -> None:
+        w = make(log_path=LOG).window
+
+        assert w.activity.details.log.text() == "Open &log folder"
+        assert w.banner.details.log.text() == "Open log folder"
 
 
 class TestPoster:
@@ -890,3 +1062,39 @@ class TestPoster:
         assert poster.post(lambda: None)
         poster.close()
         assert not poster.post(lambda: None)
+
+
+@pytest.mark.usefixtures("restore_logging")
+class TestSessionLog:
+    SOCKET = "ipc:///tmp/kicad/api.sock"
+
+    def test_a_start_that_raised_another_panel_opens_no_log(
+        self, tmp_path: Path
+    ) -> None:
+        assert start_log(Claim.RAISED, self.SOCKET, str(tmp_path)) is None
+
+        assert list(tmp_path.iterdir()) == []
+
+    @pytest.mark.parametrize("claim", [Claim.SERVING, Claim.ALONE])
+    def test_a_claimed_panel_logs_in_the_logs_folder_with_its_claim(
+        self, tmp_path: Path, claim: Claim
+    ) -> None:
+        path = start_log(claim, self.SOCKET, str(tmp_path))
+
+        assert path is not None
+        assert path.parent == tmp_path / "logs"
+        text = path.read_text(encoding="utf-8")
+        assert f"Instance claim: {claim.name}" in text
+        assert f"PySide6 {PySide6.__version__}" in text
+        assert f"KiCad socket: {self.SOCKET}" in text
+
+    def test_no_app_data_location_is_no_log(self) -> None:
+        assert start_log(Claim.SERVING, self.SOCKET, "") is None
+
+    def test_the_window_keeps_the_logs_path(self, app: QApplication) -> None:
+        log = Path("/var/log/kistitch-panel.log")
+        w = PanelWindow(Prober(), Runner(stages=()), spawn=Held(), log_path=log)
+
+        assert w.log_path == log
+        w.poster.close()
+        w.deleteLater()

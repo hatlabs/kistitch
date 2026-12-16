@@ -76,6 +76,8 @@ Without the `gui` extra you get only the [command line](https://github.com/hatla
 ### Before the first run
 
 - **Enable the KiCad API** in Preferences > Plugins > Enable KiCad API. Only one KiCad instance can serve the API at a time, so close other KiCad windows if kistitch can't find the open board.
+- **If the panel says KiCad's PCB editor isn't answering**, the KiCad that answered the API has no PCB editor. Two causes are known: a KiCad with only its project manager open, and, on Windows, another KiCad: every KiCad process there listens on the same API pipe name, so one without the board can answer ([KiCad issue 23994](https://gitlab.com/kicad/code/kicad/-/work_items/23994)). Open the board in the PCB editor, or close the other KiCad windows, then press Retry.
+- **To report a problem**, attach the panel's log file. **Open log folder**, under the banner's Why or the last action's Details, opens its folder (see [The log file](https://github.com/hatlabs/kistitch/blob/main/docs/panel.md#the-log-file)).
 - **Save rule and netclass changes** before a run. The DRC check reads the saved `.kicad_pro` and `.kicad_dru` from disk. The board itself is read from the editor, unsaved changes included.
 - **Set the zones' Remove islands to Never.** KiCad then keeps unconnected islands in the fill, and kistitch can place vias in them to connect them. Islands it can't stitch show as isolated copper in DRC.
 

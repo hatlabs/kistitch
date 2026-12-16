@@ -34,6 +34,7 @@ from kistitch.panel.instance import (
     serve,
     server_name,
 )
+from kistitch.panel.window import APPLICATION_NAME, LOG_FOLDER
 
 SOCKET = "ipc:///tmp/kicad/api.sock"
 TOKEN = "token-1"
@@ -331,11 +332,56 @@ class TestBringForward:
         window.close()
 
 
+@pytest.fixture(scope="module")
+def logs() -> Path:
+    """The log folder `kistitch-panel` writes to in Qt's test mode."""
+    location = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "from PySide6.QtCore import QCoreApplication, QStandardPaths as P;"
+                " P.setTestModeEnabled(True);"
+                f" QCoreApplication.setApplicationName({APPLICATION_NAME!r});"
+                " print(P.writableLocation(P.StandardLocation.AppLocalDataLocation))"
+            ),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    assert location
+    return Path(location) / LOG_FOLDER
+
+
 class TestPanelCommand:
     """`kistitch-panel` itself, against KiCad sockets nothing listens on."""
 
-    PANEL = (sys.executable, "-c", "from kistitch.cli import panel_main; panel_main()")
+    PANEL = (
+        sys.executable,
+        "-c",
+        # Test mode keeps the panel's log out of the user's own log folder.
+        (
+            "from PySide6.QtCore import QStandardPaths;"
+            " QStandardPaths.setTestModeEnabled(True);"
+            " from kistitch.cli import panel_main; panel_main()"
+        ),
+    )
     START_S = 30
+
+    def logs_of(self, logs: Path, panel: subprocess.Popen[bytes]) -> set[Path]:
+        return set(logs.glob(f"kistitch-panel-*-{panel.pid}.log"))
+
+    def logged(
+        self, logs: Path, panel: subprocess.Popen[bytes], before: set[Path]
+    ) -> bool:
+        """Wait until `panel` has opened a log file in `logs` not in `before`."""
+        deadline = time.monotonic() + self.START_S
+        while time.monotonic() < deadline:
+            if self.logs_of(logs, panel) - before:
+                return True
+            time.sleep(POLL_S)
+        return False
 
     def start(self, kicad: str) -> subprocess.Popen[bytes]:
         return subprocess.Popen(
@@ -357,18 +403,23 @@ class TestPanelCommand:
             time.sleep(POLL_S)
         return False
 
-    def test_a_second_start_for_the_same_kicad_exits(self, app: QApplication) -> None:
+    def test_a_second_start_for_the_same_kicad_exits(
+        self, app: QApplication, logs: Path
+    ) -> None:
         kicad = kicad_path()
+        before = set(logs.glob("*"))
         first = self.start(kicad)
         panels = [first]
         try:
             assert self.listening(kicad, first)
+            assert self.logged(logs, first, before)
 
             second = self.start(kicad)
             panels.append(second)
 
             assert second.wait(self.START_S) == 0
             assert first.poll() is None
+            assert not self.logs_of(logs, second) - before
         finally:
             for panel in panels:
                 panel.kill()

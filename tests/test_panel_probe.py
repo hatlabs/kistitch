@@ -5,12 +5,22 @@ from kipy.errors import ConnectionError as KiCadConnectionError
 from kipy.proto.board.board_types_pb2 import BoardLayer as BL
 from kipy.proto.board.board_types_pb2 import ZoneType
 from kipy.proto.common.envelope_pb2 import ApiStatusCode
-from panel_fakes import BOARD_FILE, PROJECT, FakeBoard, FakeKiCad, busy
+from panel_fakes import (
+    BOARD_FILE,
+    KICAD_VERSION,
+    PROJECT,
+    UNHANDLED,
+    FakeBoard,
+    FakeKiCad,
+    busy,
+    unhandled,
+)
 
 from kistitch.panel.probe import (
     BoardId,
     GroundSource,
     NoBoardError,
+    NoPcbEditorError,
     Prober,
     open_board,
 )
@@ -107,6 +117,46 @@ class TestFailures:
         with pytest.raises(NoBoardError):
             prober(FakeKiCad(None))()
 
+    @pytest.mark.parametrize(
+        "error",
+        [
+            ApiError("Expected to be able to retrieve at least one board"),
+            ApiError(f"{UNHANDLED} (another status)"),
+        ],
+        ids=["kipys-own", "no-handler-text"],
+    )
+    def test_any_other_api_error_is_a_plain_no_board_error(
+        self, error: ApiError
+    ) -> None:
+        assert error.code == ApiStatusCode.AS_BAD_REQUEST
+
+        with pytest.raises(NoBoardError) as e:
+            open_board(FakeKiCad(None, error))  # type: ignore[arg-type]
+
+        assert type(e.value) is NoBoardError
+        assert str(e.value) == str(error)
+
+    @pytest.mark.parametrize(
+        "error",
+        [unhandled(), ApiError("other text", code=ApiStatusCode.AS_UNHANDLED)],
+        ids=["get-open-documents", "any-text"],
+    )
+    def test_no_handler_for_the_board_is_no_pcb_editor(self, error: ApiError) -> None:
+        with pytest.raises(NoPcbEditorError) as e:
+            open_board(FakeKiCad(None, error))  # type: ignore[arg-type]
+
+        assert str(e.value) == str(error)
+
+    def test_the_connection_is_kept_when_no_pcb_editor_answers(self) -> None:
+        kicad = FakeKiCad(four_layer_board(), unhandled())
+        probe = prober(kicad)
+        with pytest.raises(NoPcbEditorError):
+            probe()
+
+        kicad.error = None
+
+        assert probe().board.name == BOARD_FILE
+
     def test_busy_is_raised_as_it_is(self) -> None:
         with pytest.raises(ApiError) as e:
             open_board(FakeKiCad(None, busy()))  # type: ignore[arg-type]
@@ -127,4 +177,54 @@ class TestFailures:
 
         probe()
 
+        assert probe().board.name == BOARD_FILE
+
+
+class TestKiCadVersion:
+    def test_a_new_connection_logs_kicads_version_once(self, log) -> None:
+        probe = prober(FakeKiCad(four_layer_board()))
+
+        probe()
+        probe()
+
+        assert [line.strip() for line in log if KICAD_VERSION in line] == [
+            f"Connected to KiCad {KICAD_VERSION}"
+        ]
+
+    def test_a_connection_made_again_logs_its_version(self, log) -> None:
+        gone = KiCadConnectionError("gone")
+        lost = FakeKiCad(None, gone, version_error=gone)
+        probe = prober(lost, FakeKiCad(four_layer_board(), version="10.0.2"))
+        with pytest.raises(KiCadConnectionError):
+            probe()
+
+        probe()
+
+        assert "Connected to KiCad 10.0.2\n" in log
+
+    @pytest.mark.parametrize(
+        "error",
+        [ApiError("no version"), RuntimeError("odd")],
+        ids=["api", "other"],
+    )
+    def test_a_failed_version_call_leaves_the_probe_as_it_was(
+        self, log, error: Exception
+    ) -> None:
+        probe = prober(FakeKiCad(four_layer_board(), version_error=error))
+
+        assert probe().board.name == BOARD_FILE
+        assert f"Cannot read KiCad's version: {error}\n" in log
+
+    def test_a_lost_connection_on_the_version_call_ends_the_probe(self) -> None:
+        """A KiCad that never answers costs one request's timeout, not one
+        for the version and another for the board."""
+        silent = FakeKiCad(
+            four_layer_board(), version_error=KiCadConnectionError("timeout")
+        )
+        probe = prober(silent, FakeKiCad(four_layer_board()))
+
+        with pytest.raises(KiCadConnectionError):
+            probe()
+
+        assert silent.board_calls == 0
         assert probe().board.name == BOARD_FILE

@@ -3,12 +3,16 @@
 another, and brings its own window forward at start (`instance`).
 
 `PanelWindow` stacks, top to bottom: the banner when KiCad or a board is
-missing, Setup (ground nets and automatic refills), the step cards and
-Clean up in a scroll area that takes extra height, and the activity area
-pinned at the bottom. Under a light palette its background is KiCad's
-panel grey (`KICAD_PANEL`), since Qt reads macOS's light window as white. It mirrors its `Controller` on every change and
-keeps no state of its own beyond which parts are open: each click and
-edit goes to the controller, and each refresh sets the widgets from it.
+missing, with Why under it, Setup (ground nets and automatic refills),
+the step cards and Clean up in a scroll area that takes extra height,
+and the activity area pinned at the bottom, with the last action's
+Details. Why and Details each have Copy and, when the session has a log
+file (`log_path`), Open log folder, which shows the file's folder
+through `open_folder`. Under a light palette the window's background is
+KiCad's panel grey (`KICAD_PANEL`), since Qt reads macOS's light window
+as white. It mirrors its `Controller` on every change and keeps no state
+of its own beyond which parts are open: each click and edit goes to the
+controller, and each refresh sets the widgets from it.
 A timer refreshes every 30 s for the relative times in the status lines,
 and every second while an action runs, for its elapsed time.
 
@@ -19,6 +23,7 @@ ends or commits; while it commits, the window waits for the push but not
 the refill after it (`Controller.close`).
 """
 
+import os
 import signal
 import sys
 import threading
@@ -26,15 +31,26 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
 from functools import partial
+from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal
+import PySide6
+from PySide6.QtCore import (
+    QEvent,
+    QObject,
+    QSize,
+    QStandardPaths,
+    Qt,
+    QTimer,
+    QUrl,
+    Signal,
+)
 from PySide6.QtGui import (
     QAction,
     QActionGroup,
     QCloseEvent,
     QColor,
+    QDesktopServices,
     QFont,
-    QGuiApplication,
     QKeyEvent,
     QPalette,
     QResizeEvent,
@@ -50,7 +66,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QMenu,
     QMessageBox,
-    QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QScrollArea,
@@ -79,6 +94,7 @@ from kistitch.panel.instance import (
     serve,
     server_name,
 )
+from kistitch.panel.logfile import open_log
 from kistitch.panel.present import OVERLAY_LAYERS, Confirmation, Icon, Step, View
 from kistitch.panel.probe import Probe, Prober
 from kistitch.panel.widgets import (
@@ -89,6 +105,8 @@ from kistitch.panel.widgets import (
     PALETTE_CHANGES,
     AccentBar,
     Caption,
+    DetailsBox,
+    DetailsLabels,
     Disclosure,
     FocusedSpinBox,
     IconLabel,
@@ -106,6 +124,10 @@ from kistitch.panel.widgets import (
     wrapped,
 )
 
+APPLICATION_NAME = "kistitch"
+"""Qt's application name, which names the panel's app data folder."""
+LOG_FOLDER = "logs"
+"""The log files' folder in the app data folder."""
 WIDTH = 420
 MIN_WIDTH = 380
 MARGINS = (12, 10, 12, 10)
@@ -114,7 +136,6 @@ SCREEN_SHARE = 0.9
 """The most of the screen's height the window takes by itself."""
 IDLE_TICK_MS = 30_000
 RUN_TICK_MS = 1_000
-DETAILS_LINES = 6
 DISTANCE_MAX = 100.0
 DISTANCE_STEP = 0.1
 CARD_GAP = 6
@@ -156,6 +177,25 @@ REMOVE_TEXT = (
     "hand-placed ones included"
 )
 CLOSE_QUESTION = "A step is running. Cancel it and close?"
+RUN_DETAILS = DetailsLabels(
+    "D&etails",
+    "Cop&y",
+    "Open &log folder",
+    "Details of the last action",
+    "The last action's details",
+    "Copy the last action's details",
+    "Open the log folder, from the last action's details",
+)
+BANNER_DETAILS = DetailsLabels(
+    "Why",
+    "Copy",
+    "Open log folder",
+    "Why: details of the banner",
+    "The banner's details",
+    "Copy the banner's details",
+    "Open the log folder, from the banner's details",
+)
+"""No mnemonics: both boxes can show at once, and the run's has them."""
 
 
 class Poster(QObject):
@@ -194,6 +234,11 @@ def indented(widget: QWidget, left: int) -> QWidget:
     row.setContentsMargins(left, 0, 0, 0)
     row.addWidget(widget)
     return holder
+
+
+def open_folder(folder: Path) -> bool:
+    """Show `folder` in the system's file manager; whether it opened."""
+    return QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
 
 def label_for(text: str, buddy: QWidget) -> QLabel:
@@ -509,9 +554,15 @@ class CleanUp(QWidget):
 
 
 class BannerBox(QFrame):
-    """Why nothing below can run: KiCad can't be reached or has no board."""
+    """Why nothing below can run: KiCad can't be reached or has no board,
+    with the error behind it in Why."""
 
-    def __init__(self, controller: Controller) -> None:
+    def __init__(
+        self,
+        controller: Controller,
+        log_path: Path | None,
+        open_folder: Callable[[Path], object],
+    ) -> None:
         super().__init__()
         self.controller = controller
         self.setFrameShape(QFrame.Shape.StyledPanel)
@@ -520,12 +571,15 @@ class BannerBox(QFrame):
         self.icon = IconLabel()
         self.headline = bold(wrapped())
         self.body = wrapped()
+        self.details = DetailsBox(BANNER_DETAILS, log_path, open_folder)
+        self.details.disclosure.disclosed.connect(controller.set_banner_details_open)
         self.retry = QPushButton("Re&try")
         self.retry.clicked.connect(controller.retry)
         grid.addWidget(self.icon, 0, 0, Qt.AlignmentFlag.AlignTop)
         grid.addWidget(self.headline, 0, 1)
         grid.addWidget(self.body, 1, 1)
-        grid.addLayout(button_row(self.retry), 2, 1)
+        grid.addWidget(self.details, 2, 1)
+        grid.addLayout(button_row(self.retry), 3, 1)
         grid.setColumnStretch(1, 1)
 
     def refresh(self) -> None:
@@ -535,13 +589,20 @@ class BannerBox(QFrame):
             self.icon.show_icon(Icon.WARNING if banner is BUSY_BANNER else Icon.ERROR)
             self.headline.setText(banner.headline)
             self.body.setText(banner.body)
+        c = self.controller
+        self.details.show_details(c.banner_details, c.banner_details_open)
 
 
 class ActivityArea(QWidget):
     """What runs now, with its progress and Cancel; else the last outcome
     with Try again and Details, or what the panel waits for."""
 
-    def __init__(self, controller: Controller) -> None:
+    def __init__(
+        self,
+        controller: Controller,
+        log_path: Path | None,
+        open_folder: Callable[[Path], object],
+    ) -> None:
         super().__init__()
         self.controller = controller
         column = QVBoxLayout(self)
@@ -609,27 +670,9 @@ class ActivityArea(QWidget):
         grid.setColumnStretch(1, 1)
         column.addWidget(self.ended)
 
-        self.details = Disclosure("D&etails")
-        self.details.disclosed.connect(controller.set_details_open)
-        column.addWidget(self.details, 0, Qt.AlignmentFlag.AlignLeft)
-        self.log = QPlainTextEdit()
-        self.log.setReadOnly(True)
-        self.log.setFixedHeight(
-            self.log.fontMetrics().lineSpacing() * DETAILS_LINES
-            + 2 * self.log.frameWidth()
-            + 2 * round(self.log.document().documentMargin())
-        )
-        self.copy = QPushButton("Cop&y")
-        self.copy.clicked.connect(self._copy)
-        self.log_box = QWidget()
-        log = QVBoxLayout(self.log_box)
-        log.setContentsMargins(0, 0, 0, 0)
-        log.addWidget(self.log)
-        log.addLayout(button_row(self.copy))
-        column.addWidget(self.log_box)
-
-    def _copy(self) -> None:
-        QGuiApplication.clipboard().setText(self.log.toPlainText())
+        self.details = DetailsBox(RUN_DETAILS, log_path, open_folder)
+        self.details.disclosure.disclosed.connect(controller.set_details_open)
+        column.addWidget(self.details)
 
     def refresh(self) -> None:
         c = self.controller
@@ -661,12 +704,7 @@ class ActivityArea(QWidget):
             self.time.setText(c.outcome_time)
             set_text(self.body, outcome.body)
         self.try_row.setVisible(c.try_again_available)
-        details = c.details
-        if self.log.toPlainText() != details:
-            self.log.setPlainText(details)
-        self.details.setVisible(idle and bool(details))
-        self.details.set_open(c.details_open, notify=False)
-        self.log_box.setVisible(idle and bool(details) and c.details_open)
+        self.details.show_details(c.details, c.details_open, shown=idle)
 
 
 class StepList(QScrollArea):
@@ -706,8 +744,12 @@ class PanelWindow(QWidget):
         *,
         spawn: Spawn,
         clock: Callable[[], datetime] = datetime.now,
+        log_path: Path | None = None,
+        open_folder: Callable[[Path], object] = open_folder,
     ) -> None:
         super().__init__()
+        self.log_path = log_path
+        """The session's log file; None when it could not be opened."""
         self._sized = False
         self._fitting = False
         self._user_sized = False
@@ -729,13 +771,13 @@ class PanelWindow(QWidget):
         self.close_box: QMessageBox | None = None
 
         c = self.controller
-        self.banner = BannerBox(c)
+        self.banner = BannerBox(c, log_path, open_folder)
         self.setup = Setup(c)
         self.cards = {
             step: StepCard(step, number, c) for number, step in enumerate(Step, 1)
         }
         self.cleanup = CleanUp(c)
-        self.activity = ActivityArea(c)
+        self.activity = ActivityArea(c, log_path, open_folder)
         self._lay_out()
         self._timer = QTimer(self)
         self._timer.timeout.connect(self.refresh)
@@ -766,7 +808,8 @@ class PanelWindow(QWidget):
         listed.addWidget(self.cleanup)
         listed.addStretch(1)
         self.cleanup.opened.connect(self._fit)
-        self.activity.details.disclosed.connect(lambda _shown: self._fit())
+        self.banner.details.disclosure.disclosed.connect(lambda _shown: self._fit())
+        self.activity.details.disclosure.disclosed.connect(lambda _shown: self._fit())
         self.steps = StepList(steps)
         steps.installEventFilter(self)
         column.addWidget(self.steps, 1)
@@ -968,15 +1011,33 @@ def start_thread(work: Callable[[], None], *, daemon: bool) -> None:
     threading.Thread(target=work, daemon=daemon).start()
 
 
+def start_log(outcome: Claim, socket: str, location: str) -> Path | None:
+    """The session's log file in the `logs` folder of the app data
+    `location`, for a panel that claimed its instance; None for a start
+    that only raised another panel, which leaves no file."""
+    if outcome == Claim.RAISED:
+        return None
+    folder = os.path.join(location, LOG_FOLDER) if location else ""
+    return open_log(
+        folder, socket=socket, claim=outcome.name, pyside=PySide6.__version__
+    )
+
+
 def main() -> None:
     """Open the panel and run until it is closed, or, when a panel for the
     same KiCad is open, bring that one forward and return (`instance`)."""
     app = QApplication(sys.argv)
+    app.setApplicationName(APPLICATION_NAME)
     app.setStyle("Fusion")
-    outcome, server = claim(server_name(kicad_socket(), kicad_token()))
+    socket = kicad_socket()
+    outcome, server = claim(server_name(socket, kicad_token()))
+    location = QStandardPaths.writableLocation(
+        QStandardPaths.StandardLocation.AppLocalDataLocation
+    )
+    log_path = start_log(outcome, socket, location)
     if outcome == Claim.RAISED:
         return
-    window = PanelWindow(Prober(), run_job, spawn=start_thread)
+    window = PanelWindow(Prober(), run_job, spawn=start_thread, log_path=log_path)
     serve(server, partial(bring_forward, window))
     bring_forward(window)
     window.controller.activate()
