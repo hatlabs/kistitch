@@ -26,7 +26,7 @@ from kistitch.pourstitch import (
     lattice_sites,
     summarise,
 )
-from kistitch.progress import Cancelled, Stage
+from kistitch.progress import Cancelled, Progress, Stage
 from kistitch.returnvia import NoGroundNetsError
 from kistitch.snapshot import Pad, PadKind, Snapshot, Via, ViaSize, Zone
 
@@ -663,3 +663,25 @@ def test_planning_reports_each_net_and_stops_between_nets(recorder):
     with pytest.raises(Cancelled):
         PourStitcher(stopping.progress)(snap, power(), [])
     assert stopping.stages() == [(Stage.PLAN, (1, 2))]
+
+
+def test_planning_stops_within_a_nets_run():
+    # The stop comes after the net's own entry check, so with one net only a
+    # check inside its run can catch it before the planner returns.
+    checks = []
+    progress = Progress(stop=lambda: checks.append(None) or len(checks) > 1)
+
+    with pytest.raises(Cancelled):
+        PourStitcher(progress)(pour_snapshot(box(0, 0, 10, 10)), options(), [])
+
+
+def test_planning_checks_for_a_stop_at_each_via_without_changing_the_plan():
+    snap = pour_snapshot(box(0, 0, 10, 10))
+    checks = []
+    progress = Progress(stop=lambda: checks.append(None) or False)
+
+    plan = PourStitcher(progress)(snap, options(), [])
+
+    assert plan.units
+    assert plan == PourStitcher()(snap, options(), [])
+    assert len(checks) > len(plan.units)

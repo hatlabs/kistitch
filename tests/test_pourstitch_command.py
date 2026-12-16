@@ -899,10 +899,11 @@ def test_place_that_committed_nothing_stops_before_measuring(
 
     def committing_nothing(*args, progress):
         result = fake_run(*args, progress=progress)
+        rec.stopped = True
         return dataclasses.replace(result, commit=CommitOutcome.NOTHING)
 
     monkeypatch.setattr(pourstitch_command, "run_placement", committing_nothing)
-    rec = recorder(stop_at=Stage.PLAN)
+    rec = recorder()
 
     with pytest.raises(Cancelled):
         pourstitch_command.execute(
@@ -928,10 +929,11 @@ def test_place_stopped_after_its_commit_still_measures_and_overlays(
 
     def ending_with(*args, progress):
         result = fake_run(*args, progress=progress)
+        rec.stopped = True
         return dataclasses.replace(result, commit=outcome)
 
     monkeypatch.setattr(pourstitch_command, "run_placement", ending_with)
-    rec = recorder(stop_at=Stage.PLAN)
+    rec = recorder()
 
     result = pourstitch_command.execute(
         OPTIONS,
