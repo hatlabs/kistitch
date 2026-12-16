@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from kipy.board_types import BoardSegment
+from kipy.board_types import BoardSegment, FootprintInstance
 from kipy.errors import ApiError
 from kipy.geometry import Vector2
 from kipy.proto.board.board_types_pb2 import BoardLayer as BL
@@ -1040,8 +1040,9 @@ def test_failing_to_set_overlay_layers_visible_only_warns(tmp_path, monkeypatch,
 class ClearBoard:
     """A board with an Edge.Cuts outline, Eco2 markers and reference images."""
 
-    def __init__(self, outline, images):
+    def __init__(self, outline, images, footprints=()):
         self.shapes = [*outline, eco2_shape()]
+        self.footprints = list(footprints)
         self.images = images
         self.removed: list = []
         self.visibility_calls: list = []
@@ -1054,6 +1055,9 @@ class ClearBoard:
 
     def get_shapes(self):
         return self.shapes
+
+    def get_footprints(self):
+        return self.footprints
 
     def get_reference_images(self):
         return self.images
@@ -1115,6 +1119,30 @@ def test_clear_removes_our_overlays_and_keeps_other_images(tmp_path, monkeypatch
     assert users_own not in board.removed
     assert any(getattr(s, "layer", None) == BL.BL_Eco2_User for s in board.removed)
     assert board.visibility_calls == []
+
+
+def test_clear_finds_overlays_on_an_outline_drawn_inside_a_footprint(monkeypatch):
+    bounds = (0.0, 0.0, 30.0, 20.0)
+    placement = overlay.board_placement(bounds)
+    ours = Existing(BL.BL_User_2, placement.centre, placement.scale)
+    footprint = FootprintInstance()
+    footprint.definition.items = rectangle_outline(*bounds)
+    board = ClearBoard([], [ours], footprints=[footprint])
+    monkeypatch.setattr(
+        cli.kipy, "KiCad", lambda: type("K", (), {"get_board": lambda self: board})()
+    )
+
+    cli.execute_clear(
+        argparse.Namespace(
+            overlay_layers=list(overlay.DEFAULT_OVERLAY_LAYERS),
+            dry_run=False,
+            vias=False,
+            nets=None,
+            refill=True,
+        )
+    )
+
+    assert ours in board.removed
 
 
 def test_clear_dry_run_reports_what_it_would_remove_and_changes_nothing(

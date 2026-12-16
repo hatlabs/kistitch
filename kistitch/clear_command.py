@@ -23,7 +23,11 @@ from kistitch.commit import (
 )
 from kistitch.overlay import board_placement, overlays_on
 from kistitch.progress import NO_PROGRESS, Progress, Stage
-from kistitch.snapshot import Snapshot, outline_from_edge_paths, read_edge_paths
+from kistitch.snapshot import (
+    Snapshot,
+    outline_from_edge_paths,
+    read_board_edge_paths,
+)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -52,7 +56,9 @@ def clear(
     progress.enter(Stage.READ)
     shapes = board.get_shapes()
     eco2_shapes = marker_shapes(shapes)
-    outline = outline_from_edge_paths(read_edge_paths(shapes))
+    outline = outline_from_edge_paths(
+        read_board_edge_paths(shapes, board.get_footprints())
+    )
     images = (
         []
         if outline.is_empty
