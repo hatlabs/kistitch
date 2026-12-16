@@ -867,6 +867,21 @@ def test_heatmap_without_outputs_reports_no_draw_stage(fakes, recorder):
     assert [s for s, _ in rec.stages()] == [Stage.REFILL, Stage.READ, Stage.MEASURE]
 
 
+def test_check_stops_while_measuring(fakes, recorder):
+    # Without outputs no stage follows the measurement, so only a check
+    # inside it can catch a stop requested once measuring has begun.
+    rec = recorder(stop_at=Stage.MEASURE)
+
+    with pytest.raises(Cancelled):
+        pourstitch_command.execute(
+            OPTIONS,
+            overlay.Outputs(),
+            check=True,
+            kicad=KiCad(Board()),  # type: ignore[arg-type]
+            progress=rec.progress,
+        )
+
+
 def test_place_runs_its_planner_and_placement_with_the_progress(
     fakes, recorder, monkeypatch
 ):

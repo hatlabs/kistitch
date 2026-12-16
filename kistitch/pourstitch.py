@@ -561,14 +561,22 @@ class PourStitcher:
         return Plan(units=tuple(out.units), unfixable=tuple(out.unfixable))
 
     def coverage(
-        self, snapshot: Snapshot, options: Options, units: Sequence[PlannedUnit]
+        self,
+        snapshot: Snapshot,
+        options: Options,
+        units: Sequence[PlannedUnit],
+        progress: Progress = NO_PROGRESS,
     ) -> list[CoverageMap]:
-        """Distance maps with `units` added to the board's existing stitches."""
+        """Distance maps with `units` added to the board's existing stitches.
+
+        Each layer's map is a stop point of `progress`; past a commit the
+        caller passes one that never stops."""
         ctx = self.context(snapshot, options)
         maps = []
         for net in ctx.nets:
             seeds = ctx.stitch_seeds(net, units)
             for L in ctx.layers[net]:
+                progress.check()
                 dist = ctx.geodesic(net, L, seeds[L])
                 maps.append(
                     CoverageMap(

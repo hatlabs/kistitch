@@ -159,7 +159,7 @@ def execute(
     after = progress.without_stop() if committed else progress
     after.enter(Stage.MEASURE)
     grid = stitcher.grid(snapshot, options)
-    maps = stitcher.coverage(snapshot, options, plan.units)
+    maps = stitcher.coverage(snapshot, options, plan.units, after)
     coverage = summarise(maps, options.max_distance, grid.pixel)
     logger.info(f"{COMMAND} coverage" + (" (check only)" if check else ""))
     _log_coverage(stitcher, snapshot, options, coverage)
