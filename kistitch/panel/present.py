@@ -419,7 +419,8 @@ def failure(error: BaseException, step: Step | None, kind: Kind) -> Outcome:
             return Outcome(
                 Icon.ERROR,
                 failed,
-                "The board has no outline on Edge.Cuts. Draw one, then run again.",
+                "The Edge.Cuts outline is missing or not closed. Edge.Cuts lines "
+                "inside footprints count too. Fix the outline, then run again.",
             )
         case drc.KiCadCliNotFound():
             return Outcome(

@@ -395,7 +395,10 @@ class TestFailure:
             (
                 NoBoardOutlineError(),
                 FAILED,
-                "The board has no outline on Edge.Cuts. Draw one, then run again.",
+                (
+                    "The Edge.Cuts outline is missing or not closed. Edge.Cuts lines "
+                    "inside footprints count too. Fix the outline, then run again."
+                ),
             ),
             (
                 drc.KiCadCliNotFound("x"),
